@@ -88,6 +88,6 @@ touches it.
 ## Audit status
 
 Unaudited, single-implementer, written for a hackathon. The test suite covers the
-state machine (14 contract tests, 36 client tests) but a production deployment
+state machine (16 contract tests, 37 client tests) but a production deployment
 needs an external review, a bigger property-test suite (e.g. random voucher
 sequences against a model) and a bug bounty.
