@@ -20,6 +20,12 @@ mkdir -p evidence
 LOG="${LOG:-evidence/demo-$(date +%Y%m%d-%H%M%S).log}"
 
 [ -f "$DEPLOYMENT" ] || { echo "no deployment at $DEPLOYMENT; run scripts/setup_testnet.sh" >&2; exit 1; }
+for identity in agent payee; do
+  stellar keys public-key "$identity" >/dev/null 2>&1 || {
+    echo "no '$identity' identity in your stellar config — run scripts/setup_testnet.sh first" >&2
+    exit 1
+  }
+done
 
 python3 demo/service.py --deployment "$DEPLOYMENT" --port "$PORT" --price "$PRICE" \
   --settle-every "$SETTLE_EVERY" --settle-interval "$SETTLE_INTERVAL" > evidence/service.log 2>&1 &
