@@ -1,0 +1,12 @@
+target/
+test_snapshots/
+evidence/last-agent-run.json
+evidence/service.log
+evidence/agent.log
+evidence/report.json
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+build/
+dist/
