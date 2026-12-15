@@ -1,0 +1,66 @@
+# Orbit Channels demo — 2026-12-15T14:36:45Z
+
+## deployment
+{
+  "network": "testnet",
+  "contract": "CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ",
+  "token": "CDYFECGOJ6WSWOMMZN47URHW4TCTIXBRPWFK65IUX5VAVHLETKPGRZVI",
+  "asset": "TUSDC:GBHNOLJXMN6YOSAQG34ZJ6F2QJDDA5JZGRLW24MKJGZDVMAJ6Q3CQAXD",
+  "issuer": "GBHNOLJXMN6YOSAQG34ZJ6F2QJDDA5JZGRLW24MKJGZDVMAJ6Q3CQAXD",
+  "deployer": "GB32SK3H4EFUF5LFV4TG7B2YLTWYPIYR2NCTFAXBTDDLHUC32UYLNTZX",
+  "agent": "GBESR3LGAAAGMP4T3KMTOLLEJILA4WVNIYGZN6Y3TVIGVIXJOFLPTMTU",
+  "payee": "GDDH42SHMTZZKQ77FQIZ4PRQJU6AZ2NFHKJ2EALOED63RI2UZVX33HQR"
+}
+## agent run (40 requests, budget 10000000)
+{
+  "channel_id": "6484e5d46632195e82cf5fd7409a6783efae24d19673ab9bdb277199ba08fc44",
+  "requests": 40,
+  "spent": 400000,
+  "refunded": 9600000,
+  "budget": 10000000,
+  "utilisation": 0.04,
+  "wall_secs": 4.87,
+  "latency_ms_p50": 1.31,
+  "latency_ms_p95": 1.72,
+  "transactions": [
+    "https://stellar.expert/explorer/testnet/tx/1d79adeaf0b679bfcdea0a51df7b4d76aeb6a0a233524cf4444bdb571604fe70",
+    "https://stellar.expert/explorer/testnet/tx/ff83e1cada8fd10fb9dac15017bf170dcb9bee9e636bd9ad6fff6847ffad77eb"
+  ],
+  "explorer": "https://stellar.expert/explorer/testnet/contract/CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ"
+}
+
+## on-chain channel state
+{"deposit":"10000000","expires_at":1797349008,"id":"6484e5d46632195e82cf5fd7409a6783efae24d19673ab9bdb277199ba08fc44","nonce":40,"opened_at":1797345408,"payee":"GDDH42SHMTZZKQ77FQIZ4PRQJU6AZ2NFHKJ2EALOED63RI2UZVX33HQR","payer":"GBESR3LGAAAGMP4T3KMTOLLEJILA4WVNIYGZN6Y3TVIGVIXJOFLPTMTU","signer":"f80e53faf5b4a7cfbb239589b268497486bd30c1ef3a77528416cbdf705a12bc","spent":"400000","status":1,"token":"CDYFECGOJ6WSWOMMZN47URHW4TCTIXBRPWFK65IUX5VAVHLETKPGRZVI"}
+
+## service report (after the settler observes the closed channel)
+{
+    "payee": "GDDH42SHMTZZKQ77FQIZ4PRQJU6AZ2NFHKJ2EALOED63RI2UZVX33HQR",
+    "price": {
+        "token": "CDYFECGOJ6WSWOMMZN47URHW4TCTIXBRPWFK65IUX5VAVHLETKPGRZVI",
+        "amount": 10000
+    },
+    "requests": 40,
+    "authorized": 400000,
+    "settled": 400000,
+    "sessions": [
+        {
+            "channel_id": "6484e5d46632195e82cf5fd7409a6783efae24d19673ab9bdb277199ba08fc44",
+            "requests": 40,
+            "authorized": 400000,
+            "settled": 400000,
+            "outstanding": 0,
+            "closed": false
+        }
+    ],
+    "settlements": [
+        {
+            "channel_id": "6484e5d46632195e82cf5fd7409a6783efae24d19673ab9bdb277199ba08fc44",
+            "paid": 400000,
+            "cumulative": 400000,
+            "refunded": null,
+            "tx": "5b53248a6a094679d331396353888cae082af99ac5fd721c0836b1285b64d65d"
+        }
+    ],
+    "errors": [],
+    "uptime_secs": 13.8
+}

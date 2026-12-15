@@ -1,9 +1,9 @@
-# Orbit Channels demo — 2026-12-15T14:33:09Z
+# Orbit Channels demo — 2026-12-15T14:37:03Z
 
 ## deployment
 {
   "network": "testnet",
-  "contract": "CBJISZASN3XONSGC26NKW7AECEWFKEKLK3TCJXYFGU4XEBG5WTGZ32KO",
+  "contract": "CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ",
   "token": "CDYFECGOJ6WSWOMMZN47URHW4TCTIXBRPWFK65IUX5VAVHLETKPGRZVI",
   "asset": "TUSDC:GBHNOLJXMN6YOSAQG34ZJ6F2QJDDA5JZGRLW24MKJGZDVMAJ6Q3CQAXD",
   "issuer": "GBHNOLJXMN6YOSAQG34ZJ6F2QJDDA5JZGRLW24MKJGZDVMAJ6Q3CQAXD",
@@ -12,29 +12,29 @@
   "payee": "GDDH42SHMTZZKQ77FQIZ4PRQJU6AZ2NFHKJ2EALOED63RI2UZVX33HQR"
 }
 ## agent run (200 requests, budget 10000000)
-    50 calls  spent     500000  last 1.7 ms
-   100 calls  spent    1000000  last 2.8 ms
-   150 calls  spent    1500000  last 1.4 ms
+    50 calls  spent     500000  last 2.2 ms
+   100 calls  spent    1000000  last 1.3 ms
+   150 calls  spent    1500000  last 2.3 ms
    200 calls  spent    2000000  last 1.6 ms
 {
-  "channel_id": "93bdfe1e5d541aababd8974d13506e4dc7c3e796f6277fb14f97b201ef146b5e",
+  "channel_id": "01ec587bdcd2bc150b77d45fa5054a574569638e85793b18abd1419772c08dc8",
   "requests": 200,
   "spent": 2000000,
   "refunded": 8000000,
   "budget": 10000000,
   "utilisation": 0.2,
-  "wall_secs": 10.0,
-  "latency_ms_p50": 1.52,
-  "latency_ms_p95": 2.52,
+  "wall_secs": 10.2,
+  "latency_ms_p50": 1.63,
+  "latency_ms_p95": 2.6,
   "transactions": [
-    "https://stellar.expert/explorer/testnet/tx/efc02aaa367fcb90e131116c4163dacd986dbe5ccacd8969f245b3ea5622fe58",
-    "https://stellar.expert/explorer/testnet/tx/012bcd72a2119566999d93a454ecb1acfe6e76893018b6a2b4ba4223f3371cab"
+    "https://stellar.expert/explorer/testnet/tx/c63670eccb9199c6fe4a92ad0be335d9e7fb6c0ac0d06502a946bd9f5f0c5301",
+    "https://stellar.expert/explorer/testnet/tx/be46c36df31b1a9bfdf765bf77f54388033d9a048812b1b82f27bf786fb11372"
   ],
-  "explorer": "https://stellar.expert/explorer/testnet/contract/CBJISZASN3XONSGC26NKW7AECEWFKEKLK3TCJXYFGU4XEBG5WTGZ32KO"
+  "explorer": "https://stellar.expert/explorer/testnet/contract/CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ"
 }
 
 ## on-chain channel state
-{"deposit":"10000000","expires_at":1797348793,"id":"93bdfe1e5d541aababd8974d13506e4dc7c3e796f6277fb14f97b201ef146b5e","nonce":200,"opened_at":1797345193,"payee":"GDDH42SHMTZZKQ77FQIZ4PRQJU6AZ2NFHKJ2EALOED63RI2UZVX33HQR","payer":"GBESR3LGAAAGMP4T3KMTOLLEJILA4WVNIYGZN6Y3TVIGVIXJOFLPTMTU","signer":"2b79ee4e273a8abb5baf9257bfee4b3482332d4da735c8deb441def54ae8cba5","spent":"2000000","status":1,"token":"CDYFECGOJ6WSWOMMZN47URHW4TCTIXBRPWFK65IUX5VAVHLETKPGRZVI"}
+{"deposit":"10000000","expires_at":1797349028,"id":"01ec587bdcd2bc150b77d45fa5054a574569638e85793b18abd1419772c08dc8","nonce":200,"opened_at":1797345428,"payee":"GDDH42SHMTZZKQ77FQIZ4PRQJU6AZ2NFHKJ2EALOED63RI2UZVX33HQR","payer":"GBESR3LGAAAGMP4T3KMTOLLEJILA4WVNIYGZN6Y3TVIGVIXJOFLPTMTU","signer":"3c6e7681000637a1aef876c1e03a2aa121d0ddc1200b436a12c9c40327641cde","spent":"2000000","status":1,"token":"CDYFECGOJ6WSWOMMZN47URHW4TCTIXBRPWFK65IUX5VAVHLETKPGRZVI"}
 
 ## service report (after the settler observes the closed channel)
 {
@@ -48,7 +48,7 @@
     "settled": 2000000,
     "sessions": [
         {
-            "channel_id": "93bdfe1e5d541aababd8974d13506e4dc7c3e796f6277fb14f97b201ef146b5e",
+            "channel_id": "01ec587bdcd2bc150b77d45fa5054a574569638e85793b18abd1419772c08dc8",
             "requests": 200,
             "authorized": 2000000,
             "settled": 2000000,
@@ -58,13 +58,13 @@
     ],
     "settlements": [
         {
-            "channel_id": "93bdfe1e5d541aababd8974d13506e4dc7c3e796f6277fb14f97b201ef146b5e",
-            "paid": 1100000,
-            "cumulative": 1100000,
+            "channel_id": "01ec587bdcd2bc150b77d45fa5054a574569638e85793b18abd1419772c08dc8",
+            "paid": 400000,
+            "cumulative": 400000,
             "refunded": null,
-            "tx": "8ec0655bc90a939d58a8541fc7382e67e5d40c3db7f36595b33efe5f02451a7e"
+            "tx": "c336f8ecd93af30d40728b231f97a1030ff4586c73563363d76a2bed90a7b617"
         }
     ],
     "errors": [],
-    "uptime_secs": 21.2
+    "uptime_secs": 21.5
 }

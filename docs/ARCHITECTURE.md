@@ -7,7 +7,7 @@
 │             opened_at, expires_at, status }                              │
 │   open · settle · close · refund · top_up · get · remaining ·            │
 │   channel_id · voucher_digest                                            │
-│   14 tests against soroban-sdk's test harness (real ed25519, real SAC)   │
+│   16 tests against soroban-sdk's test harness (real ed25519, real SAC)   │
 └──────────────────────────────────────────────────────────────────────────┘
               ▲                                        ▲
               │ `stellar` CLI (simulate/sign/submit)    │
@@ -89,13 +89,26 @@ agent                          service                        contract
 |---|---|
 | requests | 200 |
 | on-chain transactions | 3 (open, 1 batched settle, close) |
-| per-request latency, p50 / p95 | 1.52 ms / 2.52 ms |
+| per-request latency, p50 / p95 | 1.63 ms / 2.60 ms |
 | per-request on-chain calls | 0 |
 | spend | 2,000,000 base units (0.2 tUSDC) |
 | refunded on close | 8,000,000 base units (80%) |
 | voucher size on the wire | 32 + 16 + 8 + 64 bytes ≈ 240 hex chars |
 
 Source: `evidence/testnet-demo.log`.
+
+## A bug the demo found
+
+Running the demo with `SETTLE_EVERY` equal to the number of requests exposed a
+race the unit tests had missed: if the **payee** settled the last voucher first,
+the **agent**'s `close()` was rejected with `VoucherNotIncreasing`, and the agent
+could not get its refund until `expires_at`. Both parties were behaving correctly;
+the contract was too strict. `close` now accepts a voucher whose cumulative amount
+equals what has already been paid out (paying nothing extra, refunding the rest),
+while still rejecting anything *below* the settled amount so the meter can never
+be rewound. Two regression tests cover it (`close_accepts_the_voucher_the_service_already_settled`,
+`close_cannot_rewind_the_meter`), and `evidence/race-check.log` is the live run that
+used to fail.
 
 ## Known limits
 

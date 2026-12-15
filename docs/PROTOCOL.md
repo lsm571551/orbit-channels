@@ -112,7 +112,7 @@ X-Orbit-Requests: 2
 | `channel_id(payer, payee, token, salt) -> BytesN<32>` | anyone | derived id (read-only) |
 | `voucher_digest(channel_id, cumulative, nonce) -> BytesN<32>` | anyone | digest a session key must sign |
 | `settle(channel_id, cumulative, nonce, signature) -> i128` | anyone holding a voucher | pays `cumulative − spent` to the payee |
-| `close(channel_id, cumulative, nonce, signature) -> i128` | agent or service | final settle + refunds the rest to the payer |
+| `close(channel_id, cumulative, nonce, signature) -> i128` | agent or service | final settle + refunds the rest; also accepts the voucher that was already settled (nothing extra is paid) |
 | `refund(channel_id) -> i128` | payer | after `expires_at`, returns the unspent deposit |
 | `top_up(channel_id, amount) -> i128` | payer | raises the budget of an open channel |
 | `get(channel_id) -> Channel` | anyone | full channel record |

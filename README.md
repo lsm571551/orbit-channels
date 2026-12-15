@@ -12,7 +12,7 @@ that with a **payment channel**:
 | | naive per-request payment (x402-style) | Orbit Channels |
 |---|---|---|
 | on-chain transactions for 200 calls | 200 | **3** (open, 1 batched settle, close) |
-| latency added to a request | one ledger close (~5 s) | **1.5 ms** (measured, p50) |
+| latency added to a request | one ledger close (~5 s) | **1.6 ms** (measured, p50) |
 | voucher cost | full Soroban resource fee | one ed25519 signature |
 | agent overspend risk | none (pays first) | **hard cap**: the deposit |
 | unspent budget | n/a | **refunded on close** (8.0 of 10.0 tUSDC in the demo) |
@@ -20,7 +20,7 @@ that with a **payment channel**:
 
 Measured on Stellar testnet with the code in this repository
 (`evidence/testnet-demo.log`): 200 paid requests, 2 transactions from the agent,
-1 batched settlement from the service, 1.5–2.5 ms per request, and the agent got
+1 batched settlement from the service, 1.6–2.6 ms per request, and the agent got
 80% of its budget back when it closed the channel.
 
 ---
@@ -84,21 +84,21 @@ Threat model: [`docs/SECURITY.md`](docs/SECURITY.md).
 
 | what | value |
 |---|---|
-| contract | [`CBJISZASN3XONSGC26NKW7AECEWFKEKLK3TCJXYFGU4XEBG5WTGZ32KO`](https://stellar.expert/explorer/testnet/contract/CBJISZASN3XONSGC26NKW7AECEWFKEKLK3TCJXYFGU4XEBG5WTGZ32KO) |
-| wasm | 12,404 bytes, `sha256:aa41d375ce53ed62718968e9e438536be64453d012ea72187346d55634bfbdcf` |
+| contract | [`CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ`](https://stellar.expert/explorer/testnet/contract/CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ) |
+| wasm | 12,766 bytes, `sha256:2cbc0eab2a8fc3c38b475544a652bcfdbf76a8a4f6ca050d66432e33ef240f41` |
 | demo token | `CDYFECGOJ6WSWOMMZN47URHW4TCTIXBRPWFK65IUX5VAVHLETKPGRZVI` (`TUSDC`, 7 decimals) |
 | service account | `GDDH42SHMTZZKQ77FQIZ4PRQJU6AZ2NFHKJ2EALOED63RI2UZVX33HQR` |
 | agent account | `GBESR3LGAAAGMP4T3KMTOLLEJILA4WVNIYGZN6Y3TVIGVIXJOFLPTMTU` |
 
 Evidence from the run in `evidence/testnet-demo.log`:
 
-* channel `93bdfe1e5d541aababd8974d13506e4dc7c3e796f6277fb14f97b201ef146b5e`
+* channel `01ec587bdcd2bc150b77d45fa5054a574569638e85793b18abd1419772c08dc8`
   — 200 requests, `spent=2,000,000`, `nonce=200`, `status=Closed`
-* one batched settlement of 1,100,000 base units:
-  [`8ec0655b…451a7e`](https://stellar.expert/explorer/testnet/tx/8ec0655bc90a939d58a8541fc7382e67e5d40c3db7f36595b33efe5f02451a7e)
+* one batched settlement of 400,000 base units:
+  [`c336f8ec…a7b617`](https://stellar.expert/explorer/testnet/tx/c336f8ecd93af30d40728b231f97a1030ff4586c73563363d76a2bed90a7b617)
 * agent open/close transactions:
-  [`efc02aaa…22fe58`](https://stellar.expert/explorer/testnet/tx/efc02aaa367fcb90e131116c4163dacd986dbe5ccacd8969f245b3ea5622fe58),
-  [`012bcd72…3371cab`](https://stellar.expert/explorer/testnet/tx/012bcd72a2119566999d93a454ecb1acfe6e76893018b6a2b4ba4223f3371cab)
+  [`c63670ec…0c5301`](https://stellar.expert/explorer/testnet/tx/c63670eccb9199c6fe4a92ad0be335d9e7fb6c0ac0d06502a946bd9f5f0c5301),
+  [`be46c36d…b11372`](https://stellar.expert/explorer/testnet/tx/be46c36df31b1a9bfdf765bf77f54388033d9a048812b1b82f27bf786fb11372)
 
 ---
 
@@ -112,8 +112,8 @@ v30.0.1), Python 3.10+ and `pynacl`.
 git clone <this repo> && cd orbit-channels
 
 # 1. unit tests, no network needed
-cargo test                                   # 14 contract tests
-cd python && PYTHONPATH=. python3 -m unittest discover -s tests   # 36 client tests
+cargo test                                   # 16 contract tests
+cd python && PYTHONPATH=. python3 -m unittest discover -s tests   # 37 client tests
 
 # 2. deploy to testnet (creates 4 identities, the contract and a TUSDC token)
 cd .. && bash scripts/setup_testnet.sh
@@ -163,9 +163,9 @@ language.
 ## Layout
 
 ```
-contracts/orbit-channel/   Soroban contract (Rust) + 14 tests
+contracts/orbit-channel/   Soroban contract (Rust) + 16 tests
 python/orbit_channels/     client SDK: vouchers, paywall, agent, chain wrapper
-python/tests/              36 unit + end-to-end tests (in-memory contract fake)
+python/tests/              37 unit + end-to-end tests (in-memory contract fake)
 demo/                      paid summariser service + budget-bounded agent
 scripts/setup_testnet.sh   identities, contract, TUSDC, trustlines, mint
 scripts/demo.sh            one-command live demo

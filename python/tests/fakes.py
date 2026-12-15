@@ -84,7 +84,8 @@ class FakeChain:
 
     def close(self, channel_id: str, cumulative: int, nonce: int, signature: bytes) -> int:
         channel = self._open_channel(channel_id)
-        self._check_voucher(channel, cumulative, nonce, signature)
+        # close accepts the voucher the payee already settled (same state, no payout)
+        self._check_voucher(channel, cumulative, nonce, signature, strict=False)
         refunded = channel["deposit"] - cumulative
         channel["spent"] = cumulative
         channel["nonce"] = nonce
@@ -123,13 +124,19 @@ class FakeChain:
             raise FakeContractError("channel_not_open")
         return channel
 
-    def _check_voucher(self, channel: dict, cumulative, nonce, signature) -> None:
+    def _check_voucher(self, channel: dict, cumulative, nonce, signature, *, strict: bool = True) -> None:
         if cumulative > channel["deposit"]:
             raise FakeContractError("amount_exceeds_deposit")
-        if cumulative <= channel["spent"]:
-            raise FakeContractError("voucher_not_increasing")
-        if nonce <= channel["nonce"]:
-            raise FakeContractError("nonce_not_increasing")
+        if strict:
+            if cumulative <= channel["spent"]:
+                raise FakeContractError("voucher_not_increasing")
+            if nonce <= channel["nonce"]:
+                raise FakeContractError("nonce_not_increasing")
+        else:
+            if cumulative < channel["spent"]:
+                raise FakeContractError("voucher_not_increasing")
+            if nonce < channel["nonce"]:
+                raise FakeContractError("nonce_not_increasing")
         if not verify_voucher(
             channel["signer"],
             bytes.fromhex(channel["id"]),

@@ -286,6 +286,12 @@ impl OrbitChannel {
     /// Settle a final voucher and return the unspent budget to the payer at the
     /// same time. Either party can call this; the signature still decides how
     /// much the payee gets.
+    ///
+    /// Unlike `settle`, `close` also accepts the voucher that has *already* been
+    /// settled: a payee that settles the last voucher and a payer that closes
+    /// with that same voucher are two views of the same state, and the second
+    /// caller must not be punished for arriving second. Anything below what has
+    /// been paid out is still rejected, so the payer can never rewind the meter.
     pub fn close(
         env: Env,
         channel_id: BytesN<32>,
@@ -300,10 +306,10 @@ impl OrbitChannel {
         if cumulative > channel.deposit {
             return Err(Error::AmountExceedsDeposit);
         }
-        if cumulative <= channel.spent {
+        if cumulative < channel.spent {
             return Err(Error::VoucherNotIncreasing);
         }
-        if nonce <= channel.nonce {
+        if nonce < channel.nonce {
             return Err(Error::NonceNotIncreasing);
         }
 

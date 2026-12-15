@@ -136,6 +136,21 @@ class EndToEndTest(unittest.TestCase):
         with self.assertRaises(PaymentRequired):
             thief.request(self.url, {"text": "stolen"})
 
+    def test_agent_can_close_after_the_service_settled_its_last_voucher(self):
+        """The payee settling first must not lock the agent out of its refund."""
+        self.paywall.settle_every = 10
+        self.paywall.settle_interval = 0
+        agent = self.agent()
+        for i in range(10):
+            agent.request(self.url, {"text": f"chunk {i}"})
+        settled = self.paywall.settle_due(force=True)
+        self.assertEqual(len(settled), 1)
+
+        report = agent.close()  # same voucher the service just settled
+        self.assertEqual(report.spent, PRICE * 10)
+        self.assertEqual(report.refunded, BUDGET - PRICE * 10)
+        self.assertEqual(self.chain.get(agent.channel.channel_id).status, "Closed")
+
     def test_report_endpoint_lists_settlements(self):
         agent = self.agent()
         for i in range(5):

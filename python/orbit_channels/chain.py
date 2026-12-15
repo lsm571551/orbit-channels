@@ -256,10 +256,15 @@ def _decode_result(stdout: str) -> Any:
 
 
 def _short_error(function: str, stdout: str, stderr: str) -> str:
-    interesting = [
-        line
-        for line in (stderr or stdout or "").splitlines()
-        if line.strip() and not line.startswith(("ℹ️", "🌐", "Simulation"))
+    output = stderr or stdout or ""
+    # The CLI puts the useful line next to an "error:"/"HostError" marker and then
+    # dumps a diagnostic tree; keep the marker line and drop the tree.
+    markers = [
+        line.strip()
+        for line in output.splitlines()
+        if "error:" in line or "HostError" in line
     ]
-    tail = "\n".join(interesting[-6:]) or "no output"
+    if markers:
+        return f"{function} failed: {markers[0]}"
+    tail = "\n".join(line for line in output.splitlines()[-4:] if line.strip())
     return f"{function} failed:\n{tail}"

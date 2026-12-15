@@ -172,6 +172,40 @@ fn close_settles_and_refunds_the_rest_in_one_call() {
 }
 
 #[test]
+fn close_accepts_the_voucher_the_service_already_settled() {
+    // The payee settles the final voucher first, then the payer closes with that
+    // same voucher: the payer must still get the unspent budget back, and the
+    // payee must not be paid twice.
+    let s = setup();
+    let id = s.open(DEPOSIT);
+    s.client()
+        .settle(&id, &4_000_000, &40, &s.sig(&id, 4_000_000, 40));
+    let payee_before = s.balance(&s.payee);
+
+    let refunded = s
+        .client()
+        .close(&id, &4_000_000, &40, &s.sig(&id, 4_000_000, 40));
+
+    assert_eq!(refunded, DEPOSIT - 4_000_000);
+    assert_eq!(s.balance(&s.payee), payee_before);
+    assert_eq!(s.balance(&s.contract), 0);
+    assert_eq!(s.client().get(&id).status, ChannelStatus::Closed);
+}
+
+#[test]
+fn close_cannot_rewind_the_meter() {
+    // A payer holding an older voucher cannot close at an older state.
+    let s = setup();
+    let id = s.open(DEPOSIT);
+    let old = s.sig(&id, 1_000_000, 10);
+    s.client()
+        .settle(&id, &2_000_000, &20, &s.sig(&id, 2_000_000, 20));
+
+    let res = s.client().try_close(&id, &1_000_000, &10, &old);
+    assert_eq!(res, Err(Ok(Error::VoucherNotIncreasing)));
+}
+
+#[test]
 fn settle_rejects_more_than_the_deposit() {
     let s = setup();
     let id = s.open(DEPOSIT);
