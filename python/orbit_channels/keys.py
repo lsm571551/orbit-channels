@@ -14,6 +14,7 @@ import hashlib
 import nacl.signing
 
 VERSION_ACCOUNT = 6 << 3  # 'G'
+VERSION_CONTRACT = 2 << 3  # 'C'
 VERSION_SEED = 18 << 3  # 'S'
 
 _ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
@@ -45,14 +46,15 @@ def strkey_encode(version: int, payload: bytes) -> str:
     if len(payload) != 32:
         raise ValueError("a strkey payload is 32 bytes")
     raw = bytes([version]) + payload
-    return _base32_encode(raw + _crc16_xmodem(raw).to_bytes(2, "big"))
+    # Stellar stores the CRC16-XModem checksum little-endian.
+    return _base32_encode(raw + _crc16_xmodem(raw).to_bytes(2, "little"))
 
 
 def strkey_decode(value: str) -> tuple[int, bytes]:
     raw = _base32_decode(value)
     if len(raw) != 35:
         raise ValueError("not a Stellar strkey")
-    version, payload, checksum = raw[0], raw[1:33], int.from_bytes(raw[33:], "big")
+    version, payload, checksum = raw[0], raw[1:33], int.from_bytes(raw[33:], "little")
     if _crc16_xmodem(raw[:33]) != checksum:
         raise ValueError("strkey checksum mismatch")
     return version, payload

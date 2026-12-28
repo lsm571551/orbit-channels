@@ -1,13 +1,17 @@
 """An agent that buys 200 summariser calls with a 1.0 tUSDC budget and gives the rest back.
 
-Amounts (TUSDC has 7 decimals): budget 10,000,000 = 1.0 tUSDC, 200 calls x 10,000
-= 2,000,000 = 0.2 tUSDC spent, 8,000,000 = 0.8 tUSDC refunded.
-
     python demo/agent.py --deployment deployments/testnet.json --requests 200
 
+Amounts (TUSDC has 7 decimals): budget 10,000,000 = 1.0 tUSDC, price 10,000 =
+0.001 tUSDC per call, 200 calls = 2,000,000 = 0.2 tUSDC, refunded on close
+8,000,000 = 0.8 tUSDC (80%).
+
 The agent opens one channel (one on-chain transaction), signs a 32-byte digest
-per request (no network round trip), and closes the channel at the end (one
-more transaction) — which refunds everything it did not spend.
+per request (no network round trip), and closes the channel at the end:
+close_start pays the last voucher and opens the dispute window; the cooperative
+payee answers with a payee-authorised close that refunds the remainder (one
+more transaction). If the payee never answers, the agent can refund() after the
+window.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ CORPUS = [
     "Confidential tokens use zero-knowledge proofs to hide balances while keeping the ledger auditable for auditors.",
     "Smart account kits reduced the amount of glue code an application needs before it can sponsor a user's first transaction.",
     "Price oracles from Reflector, Pyth and Chainlink give Soroban contracts a shared view of real-world asset values.",
-    "A payment channel turns thousands of tiny charges into two transactions: one to lock the budget, one to settle it.",
+    "A payment channel turns thousands of tiny charges into three transactions: open, a batched settle, and close.",
 ]
 
 
@@ -45,6 +49,8 @@ def main() -> None:
     parser.add_argument("--payer", default="agent", help="stellar CLI identity that funds the channel")
     parser.add_argument("--delay-ms", type=float, default=0.0, help="simulated thinking time per call")
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--close-wait", type=float, default=30.0,
+                        help="seconds to wait for the payee's cooperative close after close_start")
     parser.add_argument("--summary-out", default="evidence/last-agent-run.json")
     args = parser.parse_args()
 
@@ -87,13 +93,15 @@ def main() -> None:
             raise SystemExit(f"unexpected response: {result!r}")
 
     wall = time.perf_counter() - started
-    report = agent.close()
+    report = agent.close(wait_secs=args.close_wait)
 
     summary = {
         "channel_id": report.channel_id,
         "requests": report.requests,
         "spent": report.spent,
         "refunded": report.refunded,
+        "pending": report.pending,
+        "close_until": report.close_until,
         "budget": report.budget,
         "utilisation": round(report.utilisation, 4),
         "wall_secs": round(wall, 2),

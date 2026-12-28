@@ -107,10 +107,13 @@ def main() -> None:
     parser.add_argument("--settle-every", type=int, default=50)
     parser.add_argument("--settle-interval", type=float, default=30.0)
     parser.add_argument("--settler-interval", type=float, default=1.0, help="how often the background settler wakes up")
+    parser.add_argument("--state", default="evidence/sessions.db",
+                        help="SQLite file that keeps the latest voucher across restarts")
     parser.add_argument("--host", default="127.0.0.1")
     args = parser.parse_args()
 
     deployment = json.loads(Path(args.deployment).read_text())
+    Path(args.state).parent.mkdir(parents=True, exist_ok=True)
     chain = Chain(
         deployment["contract"],
         network=deployment["network"],
@@ -128,6 +131,7 @@ def main() -> None:
         network=deployment["network"],
         settle_every=args.settle_every,
         settle_interval=args.settle_interval,
+        state_path=args.state,
     )
     settler = Settler(paywall, interval=args.settler_interval).start()
 
