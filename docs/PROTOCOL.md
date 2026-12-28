@@ -4,11 +4,11 @@ Version `orbit-channel/2`. Everything here is implemented by
 `python/orbit_channels/` (client + service) and enforced by
 `contracts/orbit-channel/` (chain).
 
-> **Deployment note.** The testnet contract `CCKY55V4…6ATJ` referenced by
-> `evidence/` and `make verify` was deployed from commit `ce5cf35` and speaks
-> **v1** (no domain separation, payer-callable `close`). This document describes
-> the **v2** code on branch `feat/p0-hardening`, which still awaits a testnet
-> redeploy (see README → *Deployment status*).
+> **Deployment note.** The live testnet contract `CCIVH45V…GKTIU` referenced by
+> `evidence/` and `make verify` was deployed on 2026-12-28 from branch
+> `feat/p0-hardening` and speaks **v2**, the protocol described in this
+> document. The previous v1 contract `CCKY55V4…6ATJ` (commit `ce5cf35`) is
+> superseded.
 
 ## 1. Channel identity
 
@@ -100,7 +100,7 @@ X-Orbit-Reason: payment_required
     "error": "payment_required",
     "scheme": "orbit-channel",
     "network": "testnet",
-    "contract": "CCKY55V4…",
+    "contract": "CCIVH45V…",
     "payee": "GDDH42SH…",
     "token": "CDYFECGO…",
     "amount": "10000",

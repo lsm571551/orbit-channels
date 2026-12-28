@@ -1,10 +1,11 @@
 # Architecture
 
-> **Deployment note.** The live testnet contract `CCKY55V4…6ATJ` is protocol v1
-> (commit `ce5cf35`), with the P0-2/P0-3 issues listed in `docs/SECURITY.md`.
-> The v2 fixes (payee-authorised `close`, `close_start` dispute window, domain
-> separation, SQLite persistence, `make attack`) live on branch
-> `feat/p0-hardening` (PR) and await a testnet redeploy.
+> **Deployment note.** The live testnet contract `CCIVH45V…GKTIU` is protocol
+> v2 (branch `feat/p0-hardening`), redeployed on 2026-12-28 (wasm 15,713 B,
+> `sha256:fdc95851…f70b3099`, verified by fetching it back from testnet).
+> `evidence/testnet-demo.log` and `make verify` refer to that contract. The old
+> v1 contract `CCKY55V4…6ATJ` (commit `ce5cf35`) is superseded — it has the
+> P0-2/P0-3 issues listed in `docs/SECURITY.md`.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
@@ -27,10 +28,8 @@
              agent                                    service
 ```
 
-> The deployed testnet contract `CCKY55V4…6ATJ` runs protocol v1 (commit
-> `ce5cf35`). The diagram and the v2 notes below describe this branch
-> (`feat/p0-hardening`), which awaits a testnet redeploy (README → *Deployment
-> status*).
+> The diagram and the notes below describe the v2 contract deployed at
+> `CCIVH45V…GKTIU` on 2026-12-28 (README → *Deployment status*).
 
 ## Design decisions
 
@@ -94,7 +93,7 @@ agent                          service                        contract
   │  200 OK (+ X-Orbit-*)          │                              │
   │◀───────────────────────────────┤                              │
   │  … 199 more requests …         │                              │
-  │                                │ settle(cumulative=400_000)   │
+  │                                │ settle(cumulative=1_120_000) │
   │                                ├─────────────────────────────▶│ 1 tx, batching
   │  close_start(last voucher) ────┼─────────────────────────────▶│ pays the last voucher,
   │                                │                              │ Closing, window 3600 s
@@ -103,22 +102,26 @@ agent                          service                        contract
   │◀── X-Orbit-… ──────────────────┼── refund to agent            │
 ```
 
-## Numbers from the reference run (v1 deployment, `evidence/testnet-demo.log`)
+## Numbers from the reference run (v2 deployment, `evidence/testnet-demo.log`, 2026-12-28)
 
 | metric | value |
 |---|---|
+| contract | `CCIVH45VNVD37NVLWNLKAIGOWWQDNSHEJHSZMLQR56UVO6DBGRHGKTIU` (protocol v2) |
 | requests | 200 |
-| on-chain transactions | 3 (open, 1 batched settle, close) |
-| per-request latency, p50 / p95 | 1.63 ms / 2.60 ms |
+| on-chain transactions | 5 (open, 2 batched settles, close_start, cooperative close) |
+| per-request latency, p50 / p95 | 0.87 ms / 1.14 ms |
 | per-request on-chain calls | 0 |
 | TUSDC decimals | 7 (on-chain `decimals()`) |
 | budget (deposit) | 10,000,000 base units = 1.0 tUSDC |
 | spend | 2,000,000 base units = 0.2 tUSDC (200 × 10,000 = 0.001 tUSDC) |
-| batched settle | 400,000 base units = 0.04 tUSDC (calls 1–40) |
-| refunded on close | 8,000,000 base units = 0.8 tUSDC (80%) |
+| batched settles | 1,120,000 = 0.112 tUSDC (calls 1–112), then 880,000 = 0.088 tUSDC (calls 113–200; cumulative 2,000,000) |
+| close_start (payer) | pays the delta to the last voucher (0 here), opens the 3,600 s dispute window |
+| cooperative close (payee) | refunds 8,000,000 base units = 0.8 tUSDC (80%) to the agent |
 | voucher size on the wire | 64 hex channel id + amount + nonce + 128 hex signature ≈ 240 hex chars |
 
 Source: `evidence/testnet-demo.log`; re-check live with `make verify`.
+Without a batched settle in between, the same v2 flow is 3 transactions:
+open → close_start → cooperative close.
 
 ## Hardening pass (2026-12-28, branch `feat/p0-hardening`)
 
@@ -148,6 +151,17 @@ out of `close` with `VoucherNotIncreasing`) is superseded by the v2 flow: the
 agent calls `close_start` (non-strict bounds: the already-settled voucher is
 accepted, paying nothing extra) and the payee's `close` finalises.
 
+**Redeploy + paywall fix (2026-12-28).** The v2 wasm was deployed to testnet
+(`CCIVH45V…GKTIU`) and the 200-call demo re-measured. That run exposed one more
+bug in the Python service: a `settle` decided on the cached `Open` state can be
+refused because the payer's `close_start` landed first and already paid that
+voucher (`NonceNotIncreasing`). The old handler treated any non-`Open` state as
+closed and marked the session done — stranding the refund until the payer's
+`refund()` after the window. Now `Closing` is handled as `Closing`: the service
+records it and answers on the next round with its payee-authorised `close`
+(which refunds the remainder), with a regression test in
+`python/tests/test_end_to_end.py`. Python suite: 58 → 59 tests.
+
 ## Known limits
 
 * One payee per channel. An agent talking to many services holds many channels;
@@ -158,5 +172,4 @@ accepted, paying nothing extra) and the payee's `close` finalises.
   deployment would put the paywall in front of gunicorn/uvicorn — `Paywall` is
   framework-agnostic WSGI and holds no request state beyond the persisted
   sessions.
-* The v2 contract is not yet redeployed to testnet; the live deployment is v1.
 * Unaudited.

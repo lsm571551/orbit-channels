@@ -272,7 +272,7 @@ class StrkeyTest(unittest.TestCase):
     def test_matches_real_stellar_strkeys(self):
         # Locked against the deployed testnet addresses (deployments/testnet.json).
         payee = "GDDH42SHMTZZKQ77FQIZ4PRQJU6AZ2NFHKJ2EALOED63RI2UZVX33HQR"
-        contract = "CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ"
+        contract = "CCIVH45VNVD37NVLWNLKAIGOWWQDNSHEJHSZMLQR56UVO6DBGRHGKTIU"
         for value, version in [(payee, 6 << 3), (contract, 2 << 3)]:
             decoded_version, payload = strkey_decode(value)
             self.assertEqual(decoded_version, version)

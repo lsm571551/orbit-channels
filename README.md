@@ -1,6 +1,6 @@
 # Orbit Channels
 
-**Per-request payments are the wrong shape for agents. Orbit Channels turns thousands of them into 3 transactions on Stellar.**
+**Per-request payments are the wrong shape for agents. Orbit Channels turns thousands of them into 3–5 transactions on Stellar — 5 in the measured 200-call run (open, 2 batched settles, close_start, cooperative close).**
 
 An AI agent that buys an API call needs to pay ~$0.0001 per request. Doing that
 on-chain per request means an agent that makes 10,000 calls a day signs and
@@ -12,30 +12,30 @@ batches.
 
 > ## Deployment status — read this first
 >
-> | | protocol | commit | wasm | testnet |
-> |---|---|---|---|---|
-> | **Live deployment** (evidence, explorer links, `make verify`) | `orbit-channel/1` | `ce5cf35` (main) | 12,766 B<br>`sha256:2cbc0eab…240f41` | `CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ` |
-> | **This branch `feat/p0-hardening`** | `orbit-channel/2` | this branch | 15,745 B<br>`sha256:07bc9854…bd554` | **not yet redeployed** |
+> | | protocol | wasm | testnet |
+> |---|---|---|---|
+> | **Live deployment** (evidence, explorer links, `make verify`) | `orbit-channel/2` (branch `feat/p0-hardening`) | 15,713 B<br>`sha256:fdc95851…f70b3099` | `CCIVH45VNVD37NVLWNLKAIGOWWQDNSHEJHSZMLQR56UVO6DBGRHGKTIU` |
+> | Previous v1 deployment — **superseded, do not use** | `orbit-channel/1` (commit `ce5cf35`) | 12,766 B<br>`sha256:2cbc0eab…240f41` | `CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ` |
 >
-> * The live testnet contract and all evidence in `evidence/` were produced by
->   the **v1** code (commit `ce5cf35`). `make verify` and the live section of
->   `make attack` read that deployment — they say so on screen.
-> * This branch is **v2**: it fixes two P0 findings (P0-2 stale-voucher
->   unilateral close, P0-3 missing domain separation — details in
->   [`docs/SECURITY.md`](docs/SECURITY.md)), adds SQLite voucher persistence
->   and the attack/verify scripts. `cargo test` and the Python suite cover it.
-> * The deployer identity that owns `CCKY55V4…` is **not on the machine this
->   branch was prepared on**, so the v2 wasm has not been deployed. To redeploy:
->   `FORCE_DEPLOY=1 bash scripts/setup_testnet.sh` with the `deployer` identity
->   present (this creates a new contract id and a new `deployments/testnet.json`);
->   then update the contract id in this README and `evidence/`.
-> * The live v1 contract is **affected by P0-2/P0-3**. Do not move real money
->   to either version before the external review listed under *Audit status*.
+> * **Redeployed 2026-12-28.** `FORCE_DEPLOY=1 bash scripts/setup_testnet.sh`
+>   deployed the v2 wasm to the new contract id `CCIVH45V…GKTIU`;
+>   `evidence/testnet-demo.log`, the explorer links below and `make verify` all
+>   refer to that contract. The wasm fetched back from testnet matches the
+>   local build byte-for-byte (`sha256:fdc95851…f70b3099`, 15,713 bytes).
+> * The live deployment is **v2**: it fixes two P0 findings of the 2026-12-28
+>   review (P0-2 stale-voucher unilateral close, P0-3 missing domain
+>   separation — details in [`docs/SECURITY.md`](docs/SECURITY.md)), adds
+>   SQLite voucher persistence, and is covered by the Rust/Python suites,
+>   `make verify` and `make attack`.
+> * The previous v1 contract `CCKY55V4…6ATJ` is **superseded and affected by
+>   P0-2/P0-3 — do not use it**. Do not move real money to any version before
+>   the external review listed under *Audit status* in
+>   [`docs/SECURITY.md`](docs/SECURITY.md).
 
-| | naive per-request payment (x402-style: one transaction per request — *design comparison, not a measured run*) | Orbit Channels (measured, v1 testnet demo) |
+| | naive per-request payment (x402-style: one transaction per request — *design comparison, not a measured run*) | Orbit Channels (measured, v2 testnet demo) |
 |---|---|---|
-| on-chain transactions for 200 calls | 200 (by design) | **3** (open, 1 batched settle, close) |
-| latency added to a request | one ledger close (~5 s) | **1.63 ms** p50 / 2.60 ms p95 |
+| on-chain transactions for 200 calls | 200 (by design) | **5** (open, 2 batched settles, close_start, payee close) |
+| latency added to a request | one ledger close (~5 s) | **0.87 ms** p50 / **1.14 ms** p95 |
 | voucher cost | full Soroban resource fee | one ed25519 signature |
 | agent overspend risk | none (pays first) | **hard cap**: the deposit |
 | unspent budget | n/a | **refunded on close** — 8,000,000 of 10,000,000 base units = **0.8 of 1.0 tUSDC** (80%) |
@@ -46,7 +46,11 @@ Measured on Stellar testnet with the code in this repository
 decimals** on-chain (`decimals() = 7`), the channel deposit was **10,000,000
 base units = 1.0 tUSDC**, 200 calls at 10,000 base units each (0.001 tUSDC)
 spent **2,000,000 = 0.2 tUSDC**, and the agent got **8,000,000 = 0.8 tUSDC
-(80%)** back when it closed the channel.
+(80%)** back when it closed the channel. The v2 run used 5 transactions: open,
+two batched settles (calls 1–112 and 113–200), the payer's `close_start`, and
+the payee's cooperative `close` that refunded the remainder. Without a batched
+settle in between the same flow is 3 transactions: open → `close_start` →
+`close`.
 
 ---
 
@@ -174,13 +178,12 @@ state on-chain per voucher). See `docs/PROTOCOL.md` §6 for the comparison.
 
 ---
 
-## Live on testnet (v1 deployment, evidence from `ce5cf35`)
+## Live on testnet (protocol v2 deployment, 2026-12-28)
 
 | what | value |
 |---|---|
-| contract | [`CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ`](https://stellar.expert/explorer/testnet/contract/CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ) (protocol v1) |
-| wasm (deployed, v1) | 12,766 bytes, `sha256:2cbc0eab2a8fc3c38b475544a652bcfdbf76a8a4f6ca050d66432e33ef240f41` |
-| wasm (this branch, v2, not deployed) | 15,745 bytes, `sha256:07bc98548112f6168e39c049ca18554ceb9d018b048a1a2000ccb127b54bd554` |
+| contract | [`CCIVH45VNVD37NVLWNLKAIGOWWQDNSHEJHSZMLQR56UVO6DBGRHGKTIU`](https://stellar.expert/explorer/testnet/contract/CCIVH45VNVD37NVLWNLKAIGOWWQDNSHEJHSZMLQR56UVO6DBGRHGKTIU) (protocol v2) |
+| wasm (deployed, v2) | 15,713 bytes, `sha256:fdc95851cdf713f6129cd95faee86ec55a725fc0be21d6a6af6919c6f70b3099` (fetched back from testnet; equals the local build) |
 | demo token | `CDYFECGOJ6WSWOMMZN47URHW4TCTIXBRPWFK65IUX5VAVHLETKPGRZVI` (`TUSDC`, **7 decimals**, verified on-chain) |
 | service account | `GDDH42SHMTZZKQ77FQIZ4PRQJU6AZ2NFHKJ2EALOED63RI2UZVX33HQR` |
 | agent account | `GBESR3LGAAAGMP4T3KMTOLLEJILA4WVNIYGZN6Y3TVIGVIXJOFLPTMTU` |
@@ -188,13 +191,19 @@ state on-chain per voucher). See `docs/PROTOCOL.md` §6 for the comparison.
 Evidence from the run in `evidence/testnet-demo.log`, re-checked live by
 `make verify`:
 
-* channel `01ec587bdcd2bc150b77d45fa5054a574569638e85793b18abd1419772c08dc8`
+* channel `e0713d71d8366e3c6e5e09277bc082da2540237ad66a8a0d092f7279278f67cf`
   — 200 requests, deposit `10,000,000` (1.0 tUSDC), `spent=2,000,000` (0.2
   tUSDC), refunded `8,000,000` (0.8 tUSDC), `nonce=200`, `status=Closed`
-* **3 transactions**:
-  * open — [`c63670ec…0c5301`](https://stellar.expert/explorer/testnet/tx/c63670eccb9199c6fe4a92ad0be335d9e7fb6c0ac0d06502a946bd9f5f0c5301)
-  * batched settle of 400,000 base units (0.04 tUSDC, calls 1–40) — [`c336f8ec…a7b617`](https://stellar.expert/explorer/testnet/tx/c336f8ecd93af30d40728b231f97a1030ff4586c73563363d76a2bed90a7b617)
-  * close — [`be46c36d…b11372`](https://stellar.expert/explorer/testnet/tx/be46c36df31b1a9bfdf765bf77f54388033d9a048812b1b82f27bf786fb11372)
+* **5 transactions**:
+  * open — [`798a9f8f…3c40b1`](https://stellar.expert/explorer/testnet/tx/798a9f8fb38f78f54532427db01167ce7768f912d4ddf6e959259f0db33c40b1)
+  * batched settle of 1,120,000 base units (0.112 tUSDC, calls 1–112) — [`502dba44…320f94`](https://stellar.expert/explorer/testnet/tx/502dba44d99f8f28d61f04ff14bba59aa26fce02dae9f8d7d095543506320f94)
+  * batched settle of 880,000 base units (0.088 tUSDC, calls 113–200; cumulative 2,000,000) — [`143d955b…2e0ca5`](https://stellar.expert/explorer/testnet/tx/143d955b5b1c1f41865671524d44dd8d494127d886c0c048980c724e9f2e0ca5)
+  * `close_start` (payer, last voucher — already settled, pays 0; opens the 3,600 s dispute window) — [`0df57c3c…d91071`](https://stellar.expert/explorer/testnet/tx/0df57c3c826cfca8c23ee86a7ab0f4153882e639edf4e467d03e105651d91071)
+  * cooperative `close` (payee, pays 0 extra and refunds 8,000,000 = 0.8 tUSDC to the agent) — [`df776ca8…024a85`](https://stellar.expert/explorer/testnet/tx/df776ca82c2e0374ac41f5f08269e1cf885cec21267a9edce75308d162024a85)
+
+Previous v1 deployment (superseded, commit `ce5cf35`, 2026-12-15 run): contract
+`CCKY55V4…6ATJ`, wasm 12,766 B `sha256:2cbc0eab…240f41`, channel
+`01ec587b…c08dc8` — open, one batched settle (400,000, calls 1–40), close.
 
 ---
 
@@ -210,11 +219,11 @@ git clone https://github.com/lsm571551/orbit-channels && cd orbit-channels
 
 # 1. unit tests, no network needed
 cargo test                                   # 28 contract tests (v2)
-cd python && PYTHONPATH=. python3 -m unittest discover -s tests   # 58 client tests
+cd python && PYTHONPATH=. python3 -m unittest discover -s tests   # 59 client tests
 cd ..
 
 # 2. read-only check of the LIVE testnet deployment (no keys, --send=no)
-make verify                                  # decimals, channel record, balances, 3 explorer links
+make verify                                  # decimals, channel record, balances, explorer links of the run
 
 # 3. attack demo: local v2 simulation + live read-only state
 make attack                                  # = bash scripts/attack.sh
@@ -241,9 +250,10 @@ protocol-v2 contract rules (in-memory model, same rules as `cargo test`):
 ```
 
 The second half of `scripts/attack.sh` calls `scripts/verify.sh` against the
-live **v1** deployment and shows the real on-chain channel record, the real
-token balances of payee / agent / contract and the three explorer links. It is
-labelled as v1 on screen because the deployed contract predates the v2 fixes.
+live deployment and shows the real on-chain channel record, the real token
+balances of payee / agent / contract and the explorer links of the recorded
+run (in the v2 demo: open → 2 batched settles → `close_start` → cooperative
+`close`).
 
 Deploy to testnet from scratch (creates 4 identities, the contract and TUSDC):
 
@@ -292,7 +302,7 @@ to implement it in another language.
 ```
 contracts/orbit-channel/   Soroban contract (Rust) + 28 tests (protocol v2)
 python/orbit_channels/     client SDK: vouchers, paywall, agent, SQLite session store, chain wrapper
-python/tests/              58 unit + end-to-end tests (in-memory contract model)
+python/tests/              59 unit + end-to-end tests (in-memory contract model)
 demo/                      paid summariser service + budget-bounded agent
 scripts/verify.sh          make verify — read-only check of the live testnet deployment (no keys)
 scripts/attack.sh          make attack — attack demo (local v2 simulation + live read-only state)
@@ -315,15 +325,20 @@ Built during the hackathon:
   persistence, stricter paywall checks (first voucher, concurrency), a
   little-endian strkey checksum fix in `keys.py`, `scripts/verify.sh`,
   `scripts/attack.sh`, the unit corrections in these docs and the new tests.
-* **Not done / left for the next session:** redeploying the v2 wasm to testnet
-  (needs the deployer identity), the 90-second demo video, and the final
-  DoraHacks submission.
+* **Redeploy (2026-12-28):** the v2 wasm was deployed to testnet
+  (`CCIVH45V…GKTIU`, `deployments/testnet.json` refreshed), the 200-call demo
+  was re-measured (`evidence/testnet-demo.log`: 5 tx, spent 0.2 tUSDC, refunded
+  0.8 tUSDC) and `make verify` / `make attack` were checked against it. A
+  paywall bug found during that run is fixed too: a `settle` that loses the
+  race with the payer's `close_start` used to mark the session closed and
+  strand the refund — the service now answers with its cooperative `close`
+  (regression test added; Python suite 58 → 59 tests).
+* **Not done / left for the next session:** the 90-second demo video and the
+  final DoraHacks submission.
 * AI-assisted work; the contract is **unaudited** (see `docs/SECURITY.md`).
 
 ## Roadmap
 
-* redeploy the v2 contract to testnet and refresh `deployments/testnet.json` +
-  evidence;
 * isolate `open` / `close_start` behind a smart-account signer with a spending
   policy (`soroban-auth`), so a compromised agent process cannot use the funding
   wallet;

@@ -248,9 +248,9 @@ def main() -> int:
     contract_left = BUDGET - w.chain.paid_to_payee - w.chain.refunded_to_payer
     print(f"     left in contract: {contract_left:>9,} base units = {human(contract_left)}")
     print()
-    print("  NOTE: the deployed testnet contract CCKY55V4…6ATJ is protocol v1 (commit ce5cf35),")
-    print("        which is affected by P0-2/P0-3. On v1 this sequence refunded 9,600,000 (0.96 tUSDC)")
-    print("        to the payer and left the payee 400,000 (0.04 tUSDC) — see PR 'feat/p0-hardening'.")
+    print("  NOTE: the live testnet contract has been protocol v2 since the 2026-12-28 redeploy.")
+    print("        The v1 numbers (payer refunded 9,600,000 = 0.96 tUSDC, payee left with 400,000)")
+    print("        are the P0-2 reproduction on commit ce5cf35 that this fix was written against.")
     return 0
 
 

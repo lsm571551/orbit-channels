@@ -11,10 +11,9 @@
 #      No network, no keys.
 #
 #   B. LIVE TESTNET — read-only queries (--send=no) against the deployed
-#      contract CCKY55V4…6ATJ. That deployment is protocol v1 (commit ce5cf35)
-#      and is affected by P0-2/P0-3, so the v2 attack checks run in section A;
-#      section B shows the real on-chain channel state, real token balances and
-#      the three explorer links (open, settle, close).
+#      contract (protocol v2, redeployed 2026-12-28). The v2 attack checks run
+#      in section A (in-memory); section B shows the real on-chain channel
+#      state, real token balances and the explorer links of the recorded run.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,7 +25,7 @@ python3 scripts/attack_demo.py || exit 1
 
 echo
 echo "########################################################################"
-echo "# B. LIVE TESTNET — read-only state of the deployed contract (v1)"
+echo "# B. LIVE TESTNET — read-only state of the deployed contract (protocol v2)"
 echo "#    no secret keys; real balances and explorer links"
 echo "########################################################################"
 if ! bash scripts/verify.sh; then

@@ -7,18 +7,21 @@ protocol `orbit-channel/2` (branch `feat/p0-hardening`) guarantees, which test
 proves each property, and what remains open.
 
 > **Audit status: unaudited.** Hackathon code, single implementer. The suites
-> (28 Rust contract tests, 58 Python tests) cover the state machine and the
+> (28 Rust contract tests, 59 Python tests) cover the state machine and the
 > attacks below, but a production deployment needs an external review, property
 > tests and a bug bounty.
 >
-> **The live testnet contract `CCKY55V4…6ATJ` is protocol v1** (commit
-> `ce5cf35`). It is affected by the two findings P0-2 and P0-3 below; the fixes
-> exist on this branch but the v2 wasm is **not deployed yet** (the deployer
-> identity is not on this machine). Do not put real funds on either.
+> **The live testnet contract `CCIVH45V…GKTIU` is protocol v2** (branch
+> `feat/p0-hardening`, redeployed 2026-12-28; wasm 15,713 B,
+> `sha256:fdc95851…f70b3099`). The old v1 contract `CCKY55V4…6ATJ` (commit
+> `ce5cf35`) is superseded — it is affected by the two findings P0-2 and P0-3
+> below — and must not be used. Do not put real funds on any version.
 
-> **Known issues in the live v1 deployment (`CCKY55V4…`, commit `ce5cf35`).**
-> Found in the 2026-12-28 review, fixed on branch `feat/p0-hardening` (PR) but
-> **not yet redeployed**:
+> **Issues found in v1 (`CCKY55V4…`, commit `ce5cf35`) on 2026-12-28, fixed and
+> redeployed in v2 (`CCIVH45V…`, branch `feat/p0-hardening`)**:
+>
+> The live v2 deployment is no longer affected; the description below records
+> what was wrong in v1 and what changed:
 >
 > * **P0-2 stale-voucher unilateral close.** `close` is callable by anyone and
 >   accepts a voucher already settled. After 40 of 200 calls were settled
@@ -30,11 +33,11 @@ proves each property, and what remains open.
 >   cumulative ‖ nonce)` carry no version tag, network id or contract address;
 >   two deployments with the same inputs yield the same id and signatures.
 >
-> The v2 branch: `close` requires `channel.payee.require_auth()`; payer-only
+> The v2 contract: `close` requires `channel.payee.require_auth()`; payer-only
 > `close_start` pays the presented voucher and opens a 3,600 s dispute window
 > in which the payee settles/closes a newer voucher; `refund` waits for the
 > window; ids and digests hash a version tag + network id + contract address.
-> **Do not put real funds on the v1 deployment.**
+> **Do not put real funds on the old v1 deployment (`CCKY55V4…6ATJ`).**
 
 ## Keys
 
@@ -48,7 +51,7 @@ proves each property, and what remains open.
 it can only ever authorise vouchers up to the deposit, paid to the fixed payee.
 But the demo agent process **also** runs the `stellar` CLI identity `agent` to
 call `open` and `close_start`. Whoever compromises that process can use that
-identity for anything the `agent` account holds (in the testnet demo: ~393
+identity for anything the `agent` account holds (in the testnet demo: ~492
 tUSDC). So "a compromised agent loses at most the deposit" holds only for the
 session key in isolation — not for the demo process as a whole. Isolating the
 channel lifecycle calls behind a smart-account signer with a spending policy is
@@ -152,6 +155,6 @@ spent `2,000,000` = **0.2 tUSDC** (200 × 0.001), refunded `8,000,000` =
 ## Test inventory
 
 * Rust: 28 tests in `contracts/orbit-channel/src/test.rs` (`cargo test`).
-* Python: 58 tests in `python/tests/` (`PYTHONPATH=. python3 -m unittest discover -s tests`).
+* Python: 59 tests in `python/tests/` (`PYTHONPATH=. python3 -m unittest discover -s tests`).
 * `scripts/attack.sh`: local v2 attack simulation + live read-only state.
 * `scripts/verify.sh`: read-only check of the live deployment (no keys).

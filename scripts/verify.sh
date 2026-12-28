@@ -8,7 +8,8 @@
 #   * TUSDC name / symbol / decimals    (proves 7 decimals -> 10,000,000 = 1.0 TUSDC)
 #   * the demo channel record           (deposit, spent, nonce, status)
 #   * live token balances of payee / agent / contract
-#   * the three explorer links: open, settle, close
+#   * the explorer links of the recorded run: open, batched settle(s),
+#     close_start (payer) and close (payee-authorised, refunds the remainder)
 #
 # Env overrides: NETWORK, DEPLOYMENT, EVIDENCE, CHANNEL_ID, CONTRACT, TOKEN, AGENT
 set -euo pipefail
@@ -31,10 +32,30 @@ import json, re, shlex, sys
 deployment_path, evidence_path, channel_override = sys.argv[1:4]
 d = json.load(open(deployment_path))
 ev = open(evidence_path).read()
-txs = re.search(r'"transactions":\s*\[(.*?)\]', ev, re.S)
-tx_list = re.findall(r'/tx/([0-9a-f]{64})', txs.group(1)) if txs else []
-settle = re.search(r'"settlements":\s*\[\s*\{.*?"tx":\s*"([0-9a-f]{64})"', ev, re.S)
-channel = channel_override or re.search(r'"channel_id":\s*"([0-9a-f]{64})"', ev).group(1)
+
+def json_after(marker):
+    """The first JSON object that starts a line after `marker`."""
+    i = ev.find(marker)
+    if i < 0:
+        return {}
+    j = ev.find("{", i)
+    while j >= 0 and j > 0 and ev[j - 1] != "\n":
+        j = ev.find("{", j + 1)
+    if j < 0:
+        return {}
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(ev[j:])
+    except ValueError:
+        return {}
+    return obj if isinstance(obj, dict) else {}
+
+agent = json_after("## agent run")
+report = json_after("## service report")
+agent_txs = [u.rsplit("/tx/", 1)[-1] for u in agent.get("transactions", [])]
+settlements = report.get("settlements", [])
+settle_txs = [s["tx"] for s in settlements if s.get("tx") and s.get("refunded") is None]
+close_txs = [s["tx"] for s in settlements if s.get("tx") and s.get("refunded") is not None]
+channel = channel_override or agent.get("channel_id") or (report.get("sessions") or [{}])[0].get("channel_id", "")
 values = {
     "NETWORK": d["network"],
     "CONTRACT": d["contract"],
@@ -43,14 +64,16 @@ values = {
     "AGENT": d["agent"],
     "PAYEE": d["payee"],
     "CHANNEL_ID": channel,
-    "TX_OPEN": tx_list[0] if tx_list else "",
-    "TX_CLOSE": tx_list[1] if len(tx_list) > 1 else "",
-    "TX_SETTLE": settle.group(1) if settle else "",
+    "TX_OPEN": agent_txs[0] if agent_txs else "",
+    "TX_CLOSE_START": agent_txs[1] if len(agent_txs) > 1 else "",
+    "TX_CLOSE": close_txs[-1] if close_txs else "",
 }
 for key, value in values.items():
     print(f"{key}={shlex.quote(str(value))}")
+print("SETTLE_TXS=(" + " ".join(shlex.quote(t) for t in settle_txs) + ")")
 PY
 )"
+SETTLE_TXS=("${SETTLE_TXS[@]}")
 
 SOURCE_ACCOUNT="${SOURCE_ACCOUNT:-$AGENT}"
 
@@ -75,11 +98,7 @@ PY
 echo "== Orbit Channels — read-only verification (no keys, --send=no)"
 echo "network   : $NETWORK"
 echo "contract  : $CONTRACT"
-if [ "$CONTRACT" = "CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ" ]; then
-  echo "protocol  : orbit-channel/1 — deployed from commit ce5cf35."
-  echo "            The protocol-v2 contract in this branch (see README 'Deployment status') is NOT yet deployed;"
-  echo "            this reads the live v1 deployment that the evidence log and explorer links refer to."
-fi
+echo "protocol  : orbit-channel/2"
 echo "token     : $TOKEN"
 echo "asset     : $ASSET"
 echo "payee     : $PAYEE"
@@ -134,10 +153,16 @@ for who in PAYEE AGENT CONTRACT; do
 done
 
 echo
-echo "== Explorer links — 3 transactions (open → batched settle → close)"
-echo "open    : https://stellar.expert/explorer/$NETWORK/tx/$TX_OPEN"
-echo "settle  : https://stellar.expert/explorer/$NETWORK/tx/$TX_SETTLE"
-echo "close   : https://stellar.expert/explorer/$NETWORK/tx/$TX_CLOSE"
-echo "contract: https://stellar.expert/explorer/$NETWORK/contract/$CONTRACT"
+echo "== Explorer links — the transactions of the recorded run"
+echo "open        : https://stellar.expert/explorer/$NETWORK/tx/$TX_OPEN"
+n=1
+for tx in "${SETTLE_TXS[@]}"; do
+  [ -n "$tx" ] || continue
+  echo "settle #$n   : https://stellar.expert/explorer/$NETWORK/tx/$tx"
+  n=$((n + 1))
+done
+echo "close_start : https://stellar.expert/explorer/$NETWORK/tx/$TX_CLOSE_START"
+echo "close       : https://stellar.expert/explorer/$NETWORK/tx/$TX_CLOSE"
+echo "contract    : https://stellar.expert/explorer/$NETWORK/contract/$CONTRACT"
 echo
 echo "OK — read-only verification finished."
