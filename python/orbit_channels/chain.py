@@ -4,6 +4,13 @@ Orbit Channels keeps the wallet outside the Python process on purpose: the
 `stellar` CLI already knows how to build, simulate, sign and submit Soroban
 transactions for protocol 30, so the project hands it the keys instead of
 re-implementing an XDR signer. Everything here is a thin, testable wrapper.
+
+Protocol `orbit-channel/2` contract calls:
+
+* `settle`                — pay the delta of a newer voucher (open or closing)
+* `close_start`           — payer-only unilateral close, step 1 (opens the dispute window)
+* `close`                 — payee-authorised instant close (settle + refund)
+* `refund`                — payer-only: after expiry, or after the dispute window
 """
 
 from __future__ import annotations
@@ -38,6 +45,7 @@ class ChannelState:
     opened_at: int
     expires_at: int
     status: str
+    close_until: int = 0
 
     @property
     def remaining(self) -> int:
@@ -46,6 +54,10 @@ class ChannelState:
     @property
     def is_open(self) -> bool:
         return self.status == "Open"
+
+    @property
+    def is_closing(self) -> bool:
+        return self.status == "Closing"
 
     @classmethod
     def from_json(cls, data: dict) -> "ChannelState":
@@ -66,6 +78,7 @@ class ChannelState:
             opened_at=int(data["opened_at"]),
             expires_at=int(data["expires_at"]),
             status=_status(data["status"]),
+            close_until=int(data.get("close_until", 0)),
         )
 
 
@@ -79,7 +92,7 @@ def _status(value: Any) -> str:
     if isinstance(value, str):
         return value
     if isinstance(value, int):
-        return {0: "Open", 1: "Closed", 2: "Refunded"}.get(value, str(value))
+        return {0: "Open", 1: "Closed", 2: "Refunded", 3: "Closing"}.get(value, str(value))
     if isinstance(value, dict):  # {"Open": []} style enum encoding
         return next(iter(value), "Unknown")
     return str(value)
@@ -187,6 +200,11 @@ class Chain:
         )
 
     def close(self, channel_id: str, cumulative: int, nonce: int, signature: bytes) -> int:
+        """Cooperative instant close — the source account must be the channel's payee.
+
+        Settles ``cumulative`` and refunds the rest to the payer in one call.
+        (A payer cannot call this: the contract requires the payee's auth.)
+        """
         return int(
             self.invoke(
                 "close",
@@ -198,6 +216,29 @@ class Chain:
                 },
             )
         )
+
+    def close_start(self, channel_id: str, cumulative: int, nonce: int, signature: bytes) -> int:
+        """Payer-only unilateral close (step 1 of 2). Returns ``close_until``."""
+        return int(
+            self.invoke(
+                "close_start",
+                {
+                    "channel_id": channel_id,
+                    "cumulative": cumulative,
+                    "nonce": nonce,
+                    "signature": signature,
+                },
+            )
+        )
+
+    def voucher_digest(self, channel_id: str, cumulative: int, nonce: int) -> bytes:
+        """The digest this deployment expects the session key to sign (read-only)."""
+        result = self.invoke(
+            "voucher_digest",
+            {"channel_id": channel_id, "cumulative": cumulative, "nonce": nonce},
+            send=False,
+        )
+        return bytes.fromhex(_hex(result))
 
     def refund(self, channel_id: str) -> int:
         return int(self.invoke("refund", {"channel_id": channel_id}))

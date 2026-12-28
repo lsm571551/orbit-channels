@@ -6,16 +6,26 @@ An agent never needs the wallet key on the wire. It needs:
 * the ability to call the chain once to open the channel and once to close it.
 
 Everything in between is a signed 32-byte digest per request — no round trip to
-the chain, no per-request fee, no wallet pop-up.
+the chain, no per-request fee, no wallet pop-up. Vouchers are signed over the
+protocol-v2 domain (version tag + network id + contract address + channel id),
+so they cannot be replayed on another deployment or network.
+
+Closing (protocol v2): the agent starts a payer-only ``close_start`` with its
+last voucher (which pays the payee immediately) and opens the dispute window.
+A cooperative payee answers with a payee-authorised ``close`` that refunds the
+remainder right away; otherwise the agent calls ``refund`` once the window has
+elapsed. ``ChannelAgent.close`` starts the close, waits briefly for the
+cooperative finalisation and falls back to ``refund``.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import nacl.signing
@@ -23,7 +33,7 @@ import nacl.signing
 from .chain import Chain
 from .keys import address_from_seed, public_key_bytes
 from .protocol import HEADER, Challenge
-from .voucher import sign_voucher
+from .voucher import network_id_for, sign_voucher
 
 
 class PaymentRequired(Exception):
@@ -38,11 +48,14 @@ class OpenChannel:
     token: str
     price: int
     budget: int
+    network: str = "testnet"
     cumulative: int = 0
     nonce: int = 0
     requests: int = 0
     settled: int = 0
     refunded: int | None = None
+    closing: bool = False
+    close_until: int | None = None
 
     @property
     def outstanding(self) -> int:
@@ -54,8 +67,10 @@ class AgentReport:
     channel_id: str
     requests: int
     spent: int
-    refunded: int
+    refunded: int | None
     budget: int
+    pending: bool = False
+    close_until: int | None = None
 
     @property
     def utilisation(self) -> float:
@@ -115,20 +130,54 @@ class ChannelAgent:
             token=challenge.token,
             price=challenge.amount,
             budget=self.budget,
+            network=challenge.network,
         )
         return self.channel
 
-    def close(self) -> AgentReport:
-        """Submit the last voucher and take the unspent budget back."""
+    def close(self, wait_secs: float = 30.0, poll_interval: float = 0.25) -> AgentReport:
+        """Start a close with the last voucher and take the unspent budget back.
+
+        Protocol v2:
+
+        1. ``close_start`` — payer-authorised. Settles the last voucher (the
+           payee is paid immediately) and opens the dispute window.
+        2. A cooperative payee answers with a payee-authorised ``close`` that
+           refunds the remainder; we poll for up to ``wait_secs`` for it.
+        3. If the payee is gone, ``refund`` returns the remainder once the
+           dispute window has elapsed. If it has not elapsed yet the report
+           comes back with ``pending=True`` and ``refunded=None`` —
+           ``close_until`` says when the payer can call ``refund``.
+        """
         if self.channel is None:
             raise RuntimeError("no channel is open")
         chain = self.chain_factory(self.channel.contract)
+        refunded: int | None
+        pending = False
         if self.channel.nonce == 0:
             # Nothing was ever served; let the deposit come back via expiry.
             refunded = chain.refund(self.channel.channel_id)
         else:
             cumulative, nonce, signature = self._last_voucher()
-            refunded = chain.close(self.channel.channel_id, cumulative, nonce, signature)
+            close_until = chain.close_start(
+                self.channel.channel_id, cumulative, nonce, signature
+            )
+            self.channel.closing = True
+            self.channel.close_until = close_until
+            deadline = time.monotonic() + max(wait_secs, 0.0)
+            state = chain.get(self.channel.channel_id)
+            while state.status == "Closing" and time.monotonic() < deadline:
+                time.sleep(poll_interval)
+                state = chain.get(self.channel.channel_id)
+            if state.status in ("Closed", "Refunded"):
+                refunded = state.deposit - state.spent
+            else:
+                try:
+                    refunded = chain.refund(self.channel.channel_id)
+                except Exception as exc:
+                    if not _is_dispute_window_active(exc):
+                        raise
+                    refunded = None
+                    pending = True
         self.channel.refunded = refunded
         return AgentReport(
             channel_id=self.channel.channel_id,
@@ -136,6 +185,25 @@ class ChannelAgent:
             spent=self.channel.cumulative,
             refunded=refunded,
             budget=self.channel.budget,
+            pending=pending,
+            close_until=self.channel.close_until,
+        )
+
+    def refund(self) -> AgentReport:
+        """Payer-only final step: call ``refund`` after the dispute window / expiry."""
+        if self.channel is None:
+            raise RuntimeError("no channel is open")
+        chain = self.chain_factory(self.channel.contract)
+        refunded = chain.refund(self.channel.channel_id)
+        self.channel.refunded = refunded
+        return AgentReport(
+            channel_id=self.channel.channel_id,
+            requests=self.channel.requests,
+            spent=self.channel.cumulative,
+            refunded=refunded,
+            budget=self.channel.budget,
+            pending=False,
+            close_until=self.channel.close_until,
         )
 
     # ----------------------------------------------------------------- request
@@ -175,7 +243,12 @@ class ChannelAgent:
         cumulative = self.channel.cumulative + self.channel.price
         nonce = self.channel.nonce + 1
         signature = sign_voucher(
-            self.session, bytes.fromhex(self.channel.channel_id), cumulative, nonce
+            self.session,
+            bytes.fromhex(self.channel.channel_id),
+            cumulative,
+            nonce,
+            contract_id=self.channel.contract,
+            network_id=network_id_for(self.channel.network),
         )
         self._pending = (cumulative, nonce, signature)
         return f"{self.channel.channel_id}:{cumulative}:{nonce}:{signature.hex()}"
@@ -250,6 +323,15 @@ def _reason(body: Any) -> str:
     if isinstance(body, dict):
         return str(body.get("reason") or body.get("detail") or body)
     return str(body)
+
+
+def _is_dispute_window_active(exc: Exception) -> bool:
+    text = str(exc)
+    return (
+        "dispute_window_active" in text
+        or "DisputeWindowActive" in text
+        or "Error(Contract, #11)" in text
+    )
 
 
 def session_address(seed: bytes) -> str:

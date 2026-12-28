@@ -1,4 +1,13 @@
-"""The service side: verify vouchers, serve the request, settle in batches."""
+"""The service side: verify vouchers, serve the request, settle in batches.
+
+Protocol ``orbit-channel/2``. Verification of a voucher is local (one ed25519
+check over the domain-separated digest); the channel's on-chain record is read
+once and cached (``channel_cache_ttl``), never per request. A background
+:class:`Settler` pushes the latest voucher on-chain when it is due — and also
+when the chain says the payer started a unilateral close (``Closing``) or the
+channel is about to expire, so the service collects what it was signed for
+inside the dispute window.
+"""
 
 from __future__ import annotations
 
@@ -6,11 +15,12 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
 from .chain import Chain, ChannelState
 from .protocol import HEADER, Challenge, PaywallError, Price, Voucher
-from .voucher import verify_voucher
+from .store import SessionStore
+from .voucher import network_id_for, verify_voucher
 
 
 @dataclass
@@ -25,6 +35,9 @@ class Session:
     latest: Voucher | None = None
     last_settle_at: float = field(default_factory=time.monotonic)
     closed: bool = False
+    closing: bool = False
+    close_until: int | None = None
+    expires_at: int | None = None
 
 
 @dataclass
@@ -57,12 +70,24 @@ class Paywall:
     payee:
         The service's Stellar account. A channel is only honoured when the
         on-chain channel names this account as its payee.
+    network:
+        Network name or passphrase; mixed into the voucher digest together with
+        the contract address (domain separation).
     settle_every:
         Settle on-chain after this many accepted requests (also time based).
     settle_interval:
         Settle at most once per this many seconds, even under light traffic.
     channel_cache_ttl:
-        How long a channel's on-chain state is trusted before it is re-read.
+        How long a channel's on-chain state is trusted before it is re-read
+        (seconds). Reads are at most one per channel per this interval — never
+        one per request.
+    expiry_margin:
+        Settle unconditionally when the channel expires within this many seconds.
+    clock:
+        Wall clock used for ``expires_at`` comparisons (the chain's clock).
+    state_path / store:
+        Optional SQLite path (or :class:`SessionStore`) that persists the latest
+        accepted voucher across restarts.
     """
 
     def __init__(
@@ -73,23 +98,66 @@ class Paywall:
         network: str = "testnet",
         settle_every: int = 25,
         settle_interval: float = 30.0,
-        channel_cache_ttl: float = 20.0,
+        channel_cache_ttl: float = 5.0,
+        expiry_margin: float = 120.0,
         clock: Callable[[], float] = time.time,
         lock: threading.RLock | None = None,
+        state_path: str | None = None,
+        store: SessionStore | None = None,
     ) -> None:
         self.chain = chain
         self.price = price
         self.payee = payee
         self.network = network
+        self.network_id = network_id_for(network)
         self.settle_every = max(1, settle_every)
         self.settle_interval = settle_interval
         self.channel_cache_ttl = channel_cache_ttl
+        self.expiry_margin = expiry_margin
         self.clock = clock
         self._lock = lock or threading.RLock()
         self.sessions: dict[str, Session] = {}
         self.settlements: list[Settlement] = []
         self._channels: dict[str, tuple[float, ChannelState]] = {}
         self._errors: list[tuple[float, str, str]] = []
+        if store is not None:
+            self.store: SessionStore | None = store
+        elif state_path:
+            self.store = SessionStore(state_path)
+        else:
+            self.store = None
+        if self.store is not None:
+            self._restore()
+
+    # ------------------------------------------------------------ persistence
+
+    def _restore(self) -> None:
+        assert self.store is not None
+        for row in self.store.load_all():
+            latest = None
+            if row["latest_signature"] is not None:
+                latest = Voucher(
+                    channel_id=bytes.fromhex(row["channel_id"]),
+                    cumulative=int(row["latest_cumulative"]),
+                    nonce=int(row["latest_nonce"]),
+                    signature=bytes(row["latest_signature"]),
+                )
+            self.sessions[row["channel_id"]] = Session(
+                channel_id=row["channel_id"],
+                cumulative=int(row["cumulative"]),
+                nonce=int(row["nonce"]),
+                settled=int(row["settled"]),
+                requests=int(row["requests"]),
+                latest=latest,
+                closed=bool(row["closed"]),
+                closing=bool(row["closing"]),
+                close_until=row["close_until"],
+                expires_at=row["expires_at"],
+            )
+
+    def _persist(self, session: Session) -> None:
+        if self.store is not None:
+            self.store.save(session)
 
     # ------------------------------------------------------------- challenge
 
@@ -122,7 +190,11 @@ class Paywall:
             raise PaywallError("payment required", code="payment_required")
 
         voucher = Voucher.decode(voucher_header)
-        channel = self.channel(voucher.channel_id.hex())
+        channel_id_hex = voucher.channel_id.hex()
+        try:
+            channel = self.channel(channel_id_hex)
+        except Exception:
+            raise PaywallError("unknown channel", code="unknown_channel")
 
         if channel.payee != self.payee:
             raise PaywallError(
@@ -131,7 +203,8 @@ class Paywall:
         if channel.token != self.price.token:
             raise PaywallError("channel is in a different token", code="wrong_token")
         if not channel.is_open:
-            raise PaywallError("channel is already closed", code="channel_closed")
+            detail = "channel is closing" if channel.is_closing else "channel is already closed"
+            raise PaywallError(detail, code="channel_closed")
         if channel.expires_at < self.clock():
             raise PaywallError("channel has expired", code="channel_expired")
         if voucher.cumulative > channel.deposit:
@@ -144,30 +217,36 @@ class Paywall:
             voucher.cumulative,
             voucher.nonce,
             voucher.signature,
+            contract_id=self.chain.contract_id,
+            network_id=self.network_id,
         ):
             raise PaywallError("bad voucher signature", code="bad_signature")
 
         with self._lock:
-            session = self.sessions.get(voucher.channel_id.hex())
+            session = self.sessions.get(channel_id_hex)
             if session is None:
-                session = Session(channel_id=voucher.channel_id.hex())
-                self.sessions[session.channel_id] = session
+                session = Session(channel_id=channel_id_hex)
+                self.sessions[channel_id_hex] = session
 
-            if voucher.nonce <= session.nonce and session.requests:
+            # Same nonce twice — sequentially or from two concurrent requests —
+            # is always refused: only the first request is counted.
+            if session.requests and voucher.nonce <= session.nonce:
                 raise PaywallError("stale voucher nonce", code="stale_nonce")
             advance = voucher.cumulative - session.cumulative
-            if session.requests and advance < self.price.amount:
+            if advance <= 0:
+                raise PaywallError("voucher went backwards", code="stale_voucher")
+            if advance < self.price.amount:
                 raise PaywallError(
                     f"voucher must advance by at least {self.price.amount}",
                     code="underpaid_voucher",
                 )
-            if advance < 0:
-                raise PaywallError("voucher went backwards", code="stale_voucher")
 
             session.cumulative = voucher.cumulative
             session.nonce = voucher.nonce
             session.latest = voucher
             session.requests += 1
+            session.expires_at = channel.expires_at
+            self._persist(session)
 
             return Receipt(
                 channel_id=session.channel_id,
@@ -178,33 +257,81 @@ class Paywall:
 
     # ------------------------------------------------------------- settling
 
+    def _due(self, session: Session, state: ChannelState, *, force: bool) -> bool:
+        if force or state.is_closing:
+            return True
+        if self.settle_interval <= 0:
+            return True
+        if self.settle_every > 0 and session.requests % self.settle_every == 0:
+            return True
+        if time.monotonic() - session.last_settle_at >= self.settle_interval:
+            return True
+        # Settle before the channel expires (or the dispute window closes).
+        deadline = state.close_until if state.is_closing else state.expires_at
+        if deadline and self.clock() >= deadline - self.expiry_margin:
+            return True
+        return False
+
     def settle_due(self, *, force: bool = False, close: bool = False) -> list[Settlement]:
-        """Push outstanding vouchers on-chain (batched)."""
+        """Push outstanding vouchers on-chain (batched).
+
+        * On an ``Open`` channel this is a plain ``settle``.
+        * When the chain reports ``Closing`` (the payer called ``close_start``),
+          or when ``close=True``, the service uses the payee-authorised
+          ``close`` instead: it settles its latest voucher and refunds the rest
+          to the payer in the same call — before the dispute window can end.
+        """
         results: list[Settlement] = []
         with self._lock:
             candidates = list(self.sessions.values())
 
         for session in candidates:
             with self._lock:
-                if session.closed:
-                    continue
-                if session.latest is None or session.cumulative <= session.settled:
-                    continue
-                # last_settle_at is a monotonic clock; never mix it with wall time.
-                due = (
-                    force
-                    or time.monotonic() - session.last_settle_at >= self.settle_interval
-                    or (self.settle_every > 0 and session.requests % self.settle_every == 0)
-                )
-                if not due:
+                if session.closed or session.latest is None:
                     continue
                 voucher = session.latest
                 cumulative = session.cumulative
-
-                paid = cumulative - session.settled
-                refunded = None
             try:
-                if close:
+                # `force` bypasses the cache: close_all and tests want the
+                # current chain state, the periodic settler uses the cache.
+                state = self.channel(session.channel_id, refresh=force or close)
+            except Exception as exc:  # keep serving; retry next round
+                self._errors.append((self.clock(), session.channel_id, str(exc)))
+                continue
+
+            with self._lock:
+                if state.status in ("Closed", "Refunded"):
+                    session.closed = True
+                    session.closing = False
+                    session.settled = max(
+                        session.settled, min(state.spent, session.cumulative)
+                    )
+                    self._persist(session)
+                    continue
+                session.closing = state.is_closing
+                session.close_until = state.close_until or None
+                session.expires_at = state.expires_at
+                outstanding = session.cumulative > max(session.settled, state.spent)
+                use_close = close or state.is_closing
+                if not outstanding and not use_close:
+                    continue
+                if state.is_closing and not outstanding and self.clock() >= (state.close_until or 0):
+                    # Window already over and nothing left to claim.
+                    continue
+                if state.is_closing and state.spent > session.cumulative:
+                    # The payer's close_start already paid a newer voucher than
+                    # the latest one we hold, so our voucher cannot close the
+                    # channel. Nothing left to claim: the payer gets the
+                    # remainder back with refund() after the window.
+                    continue
+                if not self._due(session, state, force=force):
+                    continue
+                already = max(session.settled, state.spent)
+
+            paid = max(cumulative - already, 0)
+            refunded = None
+            try:
+                if use_close:
                     refunded = self.chain.close(
                         session.channel_id, cumulative, voucher.nonce, voucher.signature
                     )
@@ -214,25 +341,46 @@ class Paywall:
                         session.channel_id, cumulative, voucher.nonce, voucher.signature
                     )
             except Exception as exc:  # keep serving; retry next round
-                # The payer may have closed the channel itself (an agent that
-                # finishes its work early calls close() with its last voucher).
-                # Adopt what the chain says was paid instead of reporting an error.
+                # The channel may have been closed, refunded, or its dispute
+                # window may have ended. Adopt what the chain says.
                 try:
-                    state = self.channel(session.channel_id, refresh=True)
+                    fresh = self.channel(session.channel_id, refresh=True)
                 except Exception:
-                    state = None
-                if state is not None and not state.is_open:
+                    fresh = None
+                if fresh is not None and fresh.status in ("Closed", "Refunded"):
                     with self._lock:
                         session.closed = True
-                        session.settled = max(session.settled, min(state.spent, session.cumulative))
+                        session.closing = False
+                        session.settled = max(
+                            session.settled, min(fresh.spent, session.cumulative)
+                        )
+                        self._persist(session)
+                    continue
+                if fresh is not None and fresh.is_closing:
+                    # The payer's close_start landed before this voucher did:
+                    # it already paid the same (or a newer) voucher, so the
+                    # channel is NOT closed — it is `Closing`. The payee can
+                    # still finalise it with a payee-authorised close() using
+                    # its latest voucher, which is what the next round does.
+                    with self._lock:
+                        session.closing = True
+                        session.close_until = fresh.close_until or None
+                        session.expires_at = fresh.expires_at
+                        self._persist(session)
+                    if use_close:
+                        # close() itself failed (not just the racing settle).
+                        self._errors.append((self.clock(), session.channel_id, str(exc)))
                     continue
                 self._errors.append((self.clock(), session.channel_id, str(exc)))
                 continue
 
             with self._lock:
                 session.settled = cumulative
-                session.closed = close
+                session.closed = use_close
+                if use_close:
+                    session.closing = False
                 session.last_settle_at = time.monotonic()
+                self._persist(session)
                 settlement = Settlement(
                     channel_id=session.channel_id,
                     paid=paid,
@@ -270,6 +418,7 @@ class Paywall:
                     "settled": s.settled,
                     "outstanding": max(s.cumulative - s.settled, 0),
                     "closed": s.closed,
+                    "closing": s.closing,
                 }
                 for s in self.sessions.values()
             ]

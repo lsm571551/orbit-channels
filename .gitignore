@@ -10,3 +10,6 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+evidence/*.db
+evidence/*.db-wal
+evidence/*.db-shm

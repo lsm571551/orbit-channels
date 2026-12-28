@@ -1,9 +1,11 @@
 """The wire protocol: how a service asks to be paid and how an agent answers.
 
-It is a deliberately thin layer on top of HTTP 402 that reuses the shape of
-`x402 <https://www.x402.org>`_ (a 402 response that describes exactly what to
-pay, and a retry that carries proof of payment) but settles through an Orbit
-channel instead of a per-request transaction.
+Protocol ``orbit-channel/2``. It is a deliberately thin layer on top of HTTP 402
+that borrows the *shape* of `x402 <https://www.x402.org>`_ (a 402 response that
+describes exactly what to pay, and a retry that carries proof of payment) and of
+Stellar MPP's 402 handshake, but it is **not wire-compatible with either**:
+the header is ``X-Orbit-Voucher`` and the proof is a cumulative ed25519 voucher
+for an Orbit channel rather than a per-request transaction or an MPP credential.
 
 402 challenge (body of the 402 response)::
 
@@ -27,7 +29,7 @@ Retry (any request):
 The agent keeps the security-relevant state (the running cumulative amount and
 nonce); the service only has to check ``cumulative`` advanced by at least the
 price, and that the signature matches the session key the channel was opened
-with.
+with — over the domain-separated v2 digest (see ``voucher.py``).
 """
 
 from __future__ import annotations
