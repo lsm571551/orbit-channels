@@ -1,4 +1,7 @@
-"""An agent that buys 200 summariser calls for one tUSDC and gives the rest back.
+"""An agent that buys 200 summariser calls with a 1.0 tUSDC budget and gives the rest back.
+
+Amounts (TUSDC has 7 decimals): budget 10,000,000 = 1.0 tUSDC, 200 calls x 10,000
+= 2,000,000 = 0.2 tUSDC spent, 8,000,000 = 0.8 tUSDC refunded.
 
     python demo/agent.py --deployment deployments/testnet.json --requests 200
 

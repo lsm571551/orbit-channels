@@ -4,6 +4,17 @@ Version `orbit-channel/1`. Everything here is implemented by
 `python/orbit_channels/` (client + service) and enforced by
 `contracts/orbit-channel/` (chain).
 
+> **Known v1 limitations (fixed on branch `feat/p0-hardening`, PR, not yet
+> redeployed).** (P0-2) `close` is callable by the payer and accepts an
+> already-settled voucher, so a payer can end the channel on a stale voucher
+> and leave the service the unstated delta. (P0-3) `channel_id` and the voucher
+> digest contain no version tag, network id or contract address, so the same
+> inputs on another deployment or network give the same id and signatures. The
+> v2 branch replaces `close` with payee-authorised `close` + payer-only
+> `close_start` → 3,600 s dispute window → `refund`, and hashes the version
+> tag, network id and contract address into both. See the v2 `docs/PROTOCOL.md`
+> on that branch.
+
 ## 1. Channel identity
 
 ```

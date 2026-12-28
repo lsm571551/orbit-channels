@@ -1,5 +1,11 @@
 # Architecture
 
+> **Deployment note.** The live testnet contract `CCKY55V4…6ATJ` is protocol v1
+> (commit `ce5cf35`), with the P0-2/P0-3 issues listed in `docs/SECURITY.md`.
+> The v2 fixes (payee-authorised `close`, `close_start` dispute window, domain
+> separation, SQLite persistence, `make attack`) live on branch
+> `feat/p0-hardening` (PR) and await a testnet redeploy.
+
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ contracts/orbit-channel  (Rust, no_std, soroban-sdk 29)                  │
@@ -52,10 +58,11 @@ every request if it likes latency over cost — the contract does not care.
 services holds ten channels, ten session keys and one wallet. Compromising one
 process costs that process's deposits, nothing else.
 
-**Stateless services are possible.** Everything needed to settle is in the
-voucher header plus the channel record: a service can lose its memory, restart,
-and still settle (it will just double-count the last request unless it stores
-`(channel_id, cumulative)` — which is exactly what `Session` persists).
+**Restarts.** Everything needed to settle is in the voucher header plus the
+channel record, but a service that only keeps `Session` in memory (v1) loses the
+latest signed voucher on restart. The v2 branch writes every accepted voucher
+to SQLite (`store.SessionStore`), so a restarted paywall refuses the same nonce
+and can still settle the last voucher.
 
 **Testability by seam.** `Chain` is the only object that touches the network.
 `python/tests/fakes.py` implements the same rules in memory, so the paywall and

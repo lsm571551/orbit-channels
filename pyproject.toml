@@ -12,7 +12,7 @@ license = { text = "MIT" }
 dependencies = ["pynacl>=1.5"]
 
 [project.urls]
-Homepage = "https://github.com/leesangmin576/orbit-channels"
+Homepage = "https://github.com/lsm571551/orbit-channels"
 
 [tool.setuptools]
 package-dir = { "" = "python" }

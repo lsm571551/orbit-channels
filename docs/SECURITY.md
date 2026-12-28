@@ -4,6 +4,26 @@ Orbit Channels has two parties and no third one: no custodian, no relayer, no
 oracle. The contract holds money, so the interesting question for every attack is
 "whose money moves, and can it move without a signature".
 
+> **Known issues in the live v1 deployment (`CCKY55V4…`, commit `ce5cf35`).**
+> Found in the 2026-12-28 review, fixed on branch `feat/p0-hardening` (PR) but
+> **not yet redeployed**:
+>
+> * **P0-2 stale-voucher unilateral close.** `close` is callable by anyone and
+>   accepts a voucher already settled. After 40 of 200 calls were settled
+>   (400,000 = 0.04 tUSDC), the payer could call `close` with the stale voucher
+>   #40, recover 9,600,000 (0.96 tUSDC), and the service's latest voucher
+>   (2,000,000 = 0.2 tUSDC) became unsettleable (`ChannelNotOpen`).
+> * **P0-3 missing domain separation.** `channel_id = sha256(XDR(payer) ‖
+>   XDR(payee) ‖ XDR(token) ‖ salt)` and `digest = sha256(channel_id ‖
+>   cumulative ‖ nonce)` carry no version tag, network id or contract address;
+>   two deployments with the same inputs yield the same id and signatures.
+>
+> The v2 branch: `close` requires `channel.payee.require_auth()`; payer-only
+> `close_start` pays the presented voucher and opens a 3,600 s dispute window
+> in which the payee settles/closes a newer voucher; `refund` waits for the
+> window; ids and digests hash a version tag + network id + contract address.
+> **Do not put real funds on the v1 deployment.**
+
 ## Keys
 
 | key | where it lives | what it can do | what it cannot do |
@@ -11,11 +31,17 @@ oracle. The contract holds money, so the interesting question for every attack i
 | wallet key (Stellar account) | `stellar` CLI identity | fund a channel, `close`, `refund`, `top_up` | spend a channel's budget without a voucher |
 | session key (ed25519, per channel) | agent process memory | authorise vouchers up to the deposit | move money on-chain, touch other channels, touch the account |
 
-The session key is deliberately separate: an agent process that is compromised
-should cost at most the deposit of the channels it holds, and should not be able
-to drain the wallet. It is also *not* derived from the account address — the
-Soroban SDK warns that an account's master key may not be a signer at all, and
-deriving a signer from an address would silently break for smart accounts.
+The session key is deliberately separate, and on-chain it can only authorise
+vouchers up to the channel's deposit paid to the fixed payee. **Honest
+boundary:** the demo agent process also runs the `stellar` CLI identity `agent`
+to call `open`/`close`, so whoever compromises that whole process can use that
+wallet identity for anything the `agent` account holds. "A compromised agent
+loses only the deposit" therefore holds only for the session key in isolation,
+not for the demo's CLI-identity setup; isolating the lifecycle calls behind a
+smart-account signer is a roadmap item. The session key is also *not* derived
+from the account address — the Soroban SDK warns that an account's master key
+may not be a signer at all, and deriving a signer from an address would
+silently break for smart accounts.
 
 ## Threats
 
@@ -33,7 +59,23 @@ cannot resurrect a refunded channel (`ChannelNotOpen`).
 Nonces must strictly increase and the cumulative amount must strictly advance.
 Re-submitting the last voucher is rejected (`VoucherNotIncreasing` /
 `NonceNotIncreasing`), so a hostile service cannot charge twice for the same
-work, and a reordered request stream cannot underpay.
+work, and a reordered request stream cannot underpay. (v1's `close` accepts
+the already-settled voucher — that is the P0-2 issue; only `settle` is strict
+in v1.)
+
+### Stale-voucher close (P0-2, v1 is vulnerable; fixed in v2)
+See the banner at the top. v2 tests: `stale_voucher_close_is_neutralised_by_the_dispute_window`,
+`close_requires_the_payee_authorisation`, `close_start_requires_the_payer_authorisation`,
+`settle_is_rejected_after_the_dispute_window_ends`.
+
+### Cross-contract / cross-network replay (P0-3, v1 is vulnerable; fixed in v2)
+See the banner at the top. v2 tests: `channel_id_is_scoped_to_the_contract_address`,
+`voucher_digest_is_scoped_to_the_network_id`, `voucher_digest_layout_is_domain_separated`, `voucher_digest_is_scoped_to_the_contract_address`.
+
+### Units (doc fix)
+TUSDC has 7 decimals on-chain. The measured run is deposit 10,000,000 = 1.0
+tUSDC, spent 2,000,000 = 0.2 tUSDC (200 × 0.001), refunded 8,000,000 = 0.8
+tUSDC (80%).
 
 ### Tampering
 The signed digest binds `channel_id`, `cumulative` and `nonce` together. Changing

@@ -2,11 +2,12 @@ SHELL := /bin/bash
 PYTHON ?= python3
 NETWORK ?= testnet
 
-.PHONY: help build test test-contract test-python demo setup fmt clean
+.PHONY: help build test test-contract test-python verify demo setup fmt clean
 
 help:
 	@echo "make build         build the wasm contract"
 	@echo "make test          run contract + python tests"
+	@echo "make verify        read-only check of the live testnet deployment (no keys)"
 	@echo "make setup         create identities, deploy contract + token on $(NETWORK)"
 	@echo "make demo          run the paid-service demo against the deployment"
 	@echo "make fmt           cargo fmt + clippy"
@@ -21,6 +22,9 @@ test-contract:
 
 test-python:
 	cd python && PYTHONPATH=. $(PYTHON) -m unittest discover -s tests -v
+
+verify:
+	bash scripts/verify.sh
 
 setup:
 	bash scripts/setup_testnet.sh
