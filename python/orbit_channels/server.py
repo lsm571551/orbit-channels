@@ -318,6 +318,12 @@ class Paywall:
                 if state.is_closing and not outstanding and self.clock() >= (state.close_until or 0):
                     # Window already over and nothing left to claim.
                     continue
+                if state.is_closing and state.spent > session.cumulative:
+                    # The payer's close_start already paid a newer voucher than
+                    # the latest one we hold, so our voucher cannot close the
+                    # channel. Nothing left to claim: the payer gets the
+                    # remainder back with refund() after the window.
+                    continue
                 if not self._due(session, state, force=force):
                     continue
                 already = max(session.settled, state.spent)
@@ -341,7 +347,7 @@ class Paywall:
                     fresh = self.channel(session.channel_id, refresh=True)
                 except Exception:
                     fresh = None
-                if fresh is not None and not fresh.is_open:
+                if fresh is not None and fresh.status in ("Closed", "Refunded"):
                     with self._lock:
                         session.closed = True
                         session.closing = False
@@ -350,12 +356,29 @@ class Paywall:
                         )
                         self._persist(session)
                     continue
+                if fresh is not None and fresh.is_closing:
+                    # The payer's close_start landed before this voucher did:
+                    # it already paid the same (or a newer) voucher, so the
+                    # channel is NOT closed — it is `Closing`. The payee can
+                    # still finalise it with a payee-authorised close() using
+                    # its latest voucher, which is what the next round does.
+                    with self._lock:
+                        session.closing = True
+                        session.close_until = fresh.close_until or None
+                        session.expires_at = fresh.expires_at
+                        self._persist(session)
+                    if use_close:
+                        # close() itself failed (not just the racing settle).
+                        self._errors.append((self.clock(), session.channel_id, str(exc)))
+                    continue
                 self._errors.append((self.clock(), session.channel_id, str(exc)))
                 continue
 
             with self._lock:
                 session.settled = cumulative
                 session.closed = use_close
+                if use_close:
+                    session.closing = False
                 session.last_settle_at = time.monotonic()
                 self._persist(session)
                 settlement = Settlement(

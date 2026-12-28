@@ -234,6 +234,54 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(self.chain.refunded_to_payer, BUDGET - PRICE * 30)
         self.assertEqual(self.chain.get(channel_id).status, "Closed")
 
+    def test_racing_settle_that_loses_to_close_start_still_closes_cooperatively(self):
+        """A settle decided on a cached Open state can be refused because the
+        payer's close_start landed first and already paid that voucher. The
+        channel is `Closing`, not `Closed`: the service must not give up on
+        the session — it still answers with a payee-authorised close() (next
+        round), which refunds the remainder to the payer."""
+        self.paywall.channel_cache_ttl = 60.0  # keep the Open state cached
+        self.paywall.settle_every = 10
+        self.paywall.settle_interval = 10_000.0
+        agent = self.agent()
+        for i in range(10):
+            agent.request(self.url, {"text": f"chunk {i}"})
+        channel_id = agent.channel.channel_id
+
+        # The payer starts a close with the same voucher the service holds.
+        last = sign_voucher(
+            agent.session,
+            bytes.fromhex(channel_id),
+            PRICE * 10,
+            10,
+            contract_id=CONTRACT,
+            network_id=network_id_for("testnet"),
+        )
+        self.chain.close_start(channel_id, PRICE * 10, 10, last)
+        self.assertEqual(self.chain.get(channel_id).status, "Closing")
+
+        # This round still believes the cached Open state and presents the
+        # voucher; the contract refuses it (close_start just paid it).
+        self.assertEqual(self.paywall.settle_due(), [])
+        session = self.paywall.report()["sessions"][0]
+        self.assertFalse(session["closed"], "Closing is not Closed")
+        self.assertTrue(session["closing"])
+        self.assertEqual(self.chain.get(channel_id).status, "Closing")
+
+        # Next round: the payee answers with its own close(): nothing extra
+        # is owed (close_start already paid the voucher) and the unspent
+        # budget goes back to the payer.
+        settlements = self.paywall.settle_due()
+        self.assertEqual(len(settlements), 1)
+        self.assertEqual(settlements[0].paid, 0)
+        self.assertEqual(settlements[0].refunded, BUDGET - PRICE * 10)
+        self.assertEqual(self.chain.get(channel_id).status, "Closed")
+        self.assertEqual(self.chain.paid_to_payee, PRICE * 10)
+        self.assertEqual(self.chain.refunded_to_payer, BUDGET - PRICE * 10)
+        session = self.paywall.report()["sessions"][0]
+        self.assertTrue(session["closed"])
+        self.assertFalse(session["closing"])
+
     def test_report_endpoint_lists_settlements(self):
         agent = self.agent()
         for i in range(5):
