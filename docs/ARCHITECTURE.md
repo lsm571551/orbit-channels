@@ -8,12 +8,12 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ contracts/orbit-channel  (Rust, no_std, soroban-sdk 29)                  │
+│ contracts/orbit-channel  (Rust, no_std, soroban-sdk 29)  protocol v2     │
 │   Channel { payer, signer, payee, token, deposit, spent, nonce,          │
-│             opened_at, expires_at, status }                              │
-│   open · settle · close · refund · top_up · get · remaining ·            │
-│   channel_id · voucher_digest                                            │
-│   16 tests against soroban-sdk's test harness (real ed25519, real SAC)   │
+│             opened_at, expires_at, close_until, status }                 │
+│   open · settle · close_start · close · refund · top_up · get ·          │
+│   remaining · channel_id · voucher_digest                                │
+│   28 tests against soroban-sdk's test harness (real ed25519, real SAC)   │
 └──────────────────────────────────────────────────────────────────────────┘
               ▲                                        ▲
               │ `stellar` CLI (simulate/sign/submit)    │
@@ -21,55 +21,66 @@
 │ python/orbit_channels       │          │ python/orbit_channels          │
 │   chain.Chain               │          │   server.Paywall + Settler     │
 │   keys (strkey, ed25519)    │          │   protocol (402 / header)      │
-│   voucher (digest, sign)    │          │   voucher.verify_voucher       │
-│   client.ChannelAgent       │          │                                │
+│   voucher (v2 digest, sign) │          │   voucher.verify_voucher       │
+│   client.ChannelAgent       │          │   store.SessionStore (SQLite)  │
 └─────────────────────────────┘          └────────────────────────────────┘
              agent                                    service
 ```
+
+> The deployed testnet contract `CCKY55V4…6ATJ` runs protocol v1 (commit
+> `ce5cf35`). The diagram and the v2 notes below describe this branch
+> (`feat/p0-hardening`), which awaits a testnet redeploy (README → *Deployment
+> status*).
 
 ## Design decisions
 
 **The chain is the only source of truth for money; the service is the source of
 truth for *work*.** The paywall verifies vouchers locally (an ed25519 verify is
-microseconds) and pushes them on-chain in batches. It never guesses: before
-honouring a voucher it reads the channel (cached for 20 s) and checks payee,
-token, status, expiry and deposit.
+microseconds) and pushes them on-chain in batches. Before honouring a voucher
+it reads the channel and checks payee, token, status, expiry and deposit; that
+record is cached for `channel_cache_ttl` (default 5 s), so there is **at most
+one RPC read per channel per 5 s — never one per request**.
 
 **The wallet stays outside the Python process.** `stellar` already builds,
 simulates, signs and submits protocol-30 Soroban transactions, including the auth
-entries `open`/`refund` need. Re-implementing that in Python would be a second
-place for signing bugs, so `Chain` is a thin, testable wrapper around the CLI and
-the Python side only ever produces *vouchers*. This also means the SDK works with
-hardware wallets and smart accounts without changes.
+entries `open`/`close_start`/`refund` need. Re-implementing that in Python would
+be a second place for signing bugs, so `Chain` is a thin, testable wrapper around
+the CLI and the Python side only ever produces *vouchers*. (The honest caveat:
+the demo agent process still runs the `agent` CLI identity — see
+`docs/SECURITY.md` → *The honest boundary*.)
 
 **Settling is batched and asynchronous.** `Paywall.settle_due()` runs from a
-background `Settler` thread every second, and settles when either
+background `Settler` thread. It settles when
 
-* the cumulative amount advanced since the last settlement, and at least
-  `settle_interval` seconds passed (default 1 s in the demo, 30 s in
-  production-ish settings), or
-* a fixed number of requests arrived (`settle_every`, default 25).
+* `settle_every` requests arrived or `settle_interval` seconds passed;
+* the chain reports the channel is `Closing` (the payer called `close_start`):
+  the service immediately answers with the **payee-authorised `close`** using
+  its latest voucher, which pays the delta and refunds the remainder in one
+  transaction, before the 3,600 s dispute window can end;
+* the channel expires within `expiry_margin` (120 s) — auto-settle before
+  expiry.
 
-Because settlement is the only thing that costs a transaction, the on-chain cost
-is independent of the request rate. The service can also settle immediately after
-every request if it likes latency over cost — the contract does not care.
+**Every accepted voucher is persisted (SQLite).** `SessionStore` writes the
+latest voucher and counters on every accepted request, so a service that
+restarts does not lose the last signed voucher: the same nonce is still
+refused and the last voucher can still be settled.
 
 **Session keys are per channel, not per agent.** A single agent that talks to ten
-services holds ten channels, ten session keys and one wallet. Compromising one
-process costs that process's deposits, nothing else.
+services holds ten channels, ten session keys and one wallet. Compromising the
+*session key* costs that channel's deposit at most (and only pays the fixed
+payee). Compromising the whole agent process is a wider question — see
+`docs/SECURITY.md`.
 
-**Restarts.** Everything needed to settle is in the voucher header plus the
-channel record, but a service that only keeps `Session` in memory (v1) loses the
-latest signed voucher on restart. The v2 branch writes every accepted voucher
-to SQLite (`store.SessionStore`), so a restarted paywall refuses the same nonce
-and can still settle the last voucher.
+**Domain separation everywhere.** `channel_id` and `voucher_digest` both hash a
+version tag, the network id and the contract address before any channel data,
+so a channel id or signature from another deployment or network is rejected.
 
 **Testability by seam.** `Chain` is the only object that touches the network.
-`python/tests/fakes.py` implements the same rules in memory, so the paywall and
-the agent are tested end-to-end (including a real HTTP 402 round trip on a
+`python/tests/fakes.py` implements the same v2 rules in memory, so the paywall
+and the agent are tested end-to-end (including a real HTTP 402 round trip on a
 loopback WSGI server) without a testnet.
 
-## Sequence (one demo run)
+## Sequence (cooperative demo run, protocol v2)
 
 ```
 agent                          service                        contract
@@ -79,18 +90,20 @@ agent                          service                        contract
   │◀───────────────────────────────┤                              │
   │  open(payer, signer, …) ───────┼─────────────────────────────▶│ deposit locked
   │  POST + X-Orbit-Voucher        │                              │
-  ├───────────────────────────────▶│ verify signature (offline)   │
+  ├───────────────────────────────▶│ verify signature (local)     │
   │  200 OK (+ X-Orbit-*)          │                              │
   │◀───────────────────────────────┤                              │
   │  … 199 more requests …         │                              │
-  │                                │ settle(cumulative=1_030_000) │
+  │                                │ settle(cumulative=400_000)   │
   │                                ├─────────────────────────────▶│ 1 tx, batching
-  │  … more requests …             │                              │
-  │  close(final voucher) ─────────┼─────────────────────────────▶│ refund to agent
-  │◀───────────────────────────────┼── refund                    │
+  │  close_start(last voucher) ────┼─────────────────────────────▶│ pays the last voucher,
+  │                                │                              │ Closing, window 3600 s
+  │                                │ settle_due sees Closing      │
+  │                                │ close(latest voucher) ───────▶│ payee auth: refund remainder
+  │◀── X-Orbit-… ──────────────────┼── refund to agent            │
 ```
 
-## Numbers from the reference run
+## Numbers from the reference run (v1 deployment, `evidence/testnet-demo.log`)
 
 | metric | value |
 |---|---|
@@ -98,24 +111,42 @@ agent                          service                        contract
 | on-chain transactions | 3 (open, 1 batched settle, close) |
 | per-request latency, p50 / p95 | 1.63 ms / 2.60 ms |
 | per-request on-chain calls | 0 |
-| spend | 2,000,000 base units (0.2 tUSDC) |
-| refunded on close | 8,000,000 base units (80%) |
-| voucher size on the wire | 32 + 16 + 8 + 64 bytes ≈ 240 hex chars |
+| TUSDC decimals | 7 (on-chain `decimals()`) |
+| budget (deposit) | 10,000,000 base units = 1.0 tUSDC |
+| spend | 2,000,000 base units = 0.2 tUSDC (200 × 10,000 = 0.001 tUSDC) |
+| batched settle | 400,000 base units = 0.04 tUSDC (calls 1–40) |
+| refunded on close | 8,000,000 base units = 0.8 tUSDC (80%) |
+| voucher size on the wire | 64 hex channel id + amount + nonce + 128 hex signature ≈ 240 hex chars |
 
-Source: `evidence/testnet-demo.log`.
+Source: `evidence/testnet-demo.log`; re-check live with `make verify`.
 
-## A bug the demo found
+## Hardening pass (2026-12-28, branch `feat/p0-hardening`)
 
-Running the demo with `SETTLE_EVERY` equal to the number of requests exposed a
-race the unit tests had missed: if the **payee** settled the last voucher first,
-the **agent**'s `close()` was rejected with `VoucherNotIncreasing`, and the agent
-could not get its refund until `expires_at`. Both parties were behaving correctly;
-the contract was too strict. `close` now accepts a voucher whose cumulative amount
-equals what has already been paid out (paying nothing extra, refunding the rest),
-while still rejecting anything *below* the settled amount so the meter can never
-be rewound. Two regression tests cover it (`close_accepts_the_voucher_the_service_already_settled`,
-`close_cannot_rewind_the_meter`), and `evidence/race-check.log` is the live run that
-used to fail.
+* **P0-2 stale-voucher close.** v1's `close` was callable by the payer and
+  accepted a voucher already settled; after 40 of 200 calls were settled the
+  payer could close with voucher #40 and leave the service 400,000 instead of
+  2,000,000. v2: `close` requires the payee's auth; payer-only `close_start`
+  opens a 3,600 s dispute window (`Closing`, `close_until`) during which the
+  payee settles the latest voucher; `refund` waits for the window. Covered by
+  `stale_voucher_close_is_neutralised_by_the_dispute_window` and the Python
+  end-to-end tests; demonstrated by `scripts/attack.sh` [7].
+* **P0-3 domain separation.** `channel_id` and `voucher_digest` now hash
+  version tag + network id + contract address. Cross-language vector test pins
+  the encoding (`cross_language_vector_matches_python` ↔
+  `CrossLanguageVectorTest`).
+* **Paywall hardening.** first voucher must cover a price; same nonce from
+  concurrent requests accepted once; SQLite `SessionStore` persists the latest
+  voucher across restarts; auto-settle near expiry and on `Closing`.
+* **Python strkey checksum** (bonus bug): CRC16-XModem was written big-endian;
+  Stellar uses little-endian. Fixed and locked to the deployed addresses.
+* **Docs**: units corrected (deposit 1.0 / spent 0.2 / refunded 0.8 tUSDC),
+  "two transactions" → 3, x402/MPP claims made precise, session-key/wallet-key
+  boundary corrected.
+
+A v1 bug the demo had already found (the payee settling first locked the agent
+out of `close` with `VoucherNotIncreasing`) is superseded by the v2 flow: the
+agent calls `close_start` (non-strict bounds: the already-settled voucher is
+accepted, paying nothing extra) and the payee's `close` finalises.
 
 ## Known limits
 
@@ -125,4 +156,7 @@ used to fail.
   abandoned at high frequency; the TTL and the deposit take care of this.
 * The demo service is a WSGI app on `wsgiref` (single threaded). A production
   deployment would put the paywall in front of gunicorn/uvicorn — `Paywall` is
-  framework-agnostic WSGI and holds no request state.
+  framework-agnostic WSGI and holds no request state beyond the persisted
+  sessions.
+* The v2 contract is not yet redeployed to testnet; the live deployment is v1.
+* Unaudited.

@@ -77,7 +77,7 @@ echo "network   : $NETWORK"
 echo "contract  : $CONTRACT"
 if [ "$CONTRACT" = "CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ" ]; then
   echo "protocol  : orbit-channel/1 — deployed from commit ce5cf35."
-  echo "            The protocol-v2 contract (branch feat/p0-hardening, see README) is NOT yet deployed;"
+  echo "            The protocol-v2 contract in this branch (see README 'Deployment status') is NOT yet deployed;"
   echo "            this reads the live v1 deployment that the evidence log and explorer links refer to."
 fi
 echo "token     : $TOKEN"

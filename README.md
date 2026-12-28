@@ -6,45 +6,47 @@ An AI agent that buys an API call needs to pay ~$0.0001 per request. Doing that
 on-chain per request means an agent that makes 10,000 calls a day signs and
 broadcasts 10,000 Soroban transactions, waits for finality between each one, and
 burns budget on fees that dwarf the thing it is buying. Orbit Channels replaces
-that with a **payment channel**:
+that with a **payment channel**: the agent locks a budget once, signs a cheap
+off-chain voucher per request, and the service settles the vouchers on-chain in
+batches.
 
-| | naive per-request payment (x402-style: one tx per request — *design comparison, not a measured run*) | Orbit Channels (measured, testnet demo) |
+> ## Deployment status — read this first
+>
+> | | protocol | commit | wasm | testnet |
+> |---|---|---|---|---|
+> | **Live deployment** (evidence, explorer links, `make verify`) | `orbit-channel/1` | `ce5cf35` (main) | 12,766 B<br>`sha256:2cbc0eab…240f41` | `CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ` |
+> | **This branch `feat/p0-hardening`** | `orbit-channel/2` | this branch | 15,745 B<br>`sha256:07bc9854…bd554` | **not yet redeployed** |
+>
+> * The live testnet contract and all evidence in `evidence/` were produced by
+>   the **v1** code (commit `ce5cf35`). `make verify` and the live section of
+>   `make attack` read that deployment — they say so on screen.
+> * This branch is **v2**: it fixes two P0 findings (P0-2 stale-voucher
+>   unilateral close, P0-3 missing domain separation — details in
+>   [`docs/SECURITY.md`](docs/SECURITY.md)), adds SQLite voucher persistence
+>   and the attack/verify scripts. `cargo test` and the Python suite cover it.
+> * The deployer identity that owns `CCKY55V4…` is **not on the machine this
+>   branch was prepared on**, so the v2 wasm has not been deployed. To redeploy:
+>   `FORCE_DEPLOY=1 bash scripts/setup_testnet.sh` with the `deployer` identity
+>   present (this creates a new contract id and a new `deployments/testnet.json`);
+>   then update the contract id in this README and `evidence/`.
+> * The live v1 contract is **affected by P0-2/P0-3**. Do not move real money
+>   to either version before the external review listed under *Audit status*.
+
+| | naive per-request payment (x402-style: one transaction per request — *design comparison, not a measured run*) | Orbit Channels (measured, v1 testnet demo) |
 |---|---|---|
 | on-chain transactions for 200 calls | 200 (by design) | **3** (open, 1 batched settle, close) |
-| latency added to a request | one ledger close (~5 s) | **1.63 ms** (measured, p50) |
+| latency added to a request | one ledger close (~5 s) | **1.63 ms** p50 / 2.60 ms p95 |
 | voucher cost | full Soroban resource fee | one ed25519 signature |
 | agent overspend risk | none (pays first) | **hard cap**: the deposit |
 | unspent budget | n/a | **refunded on close** — 8,000,000 of 10,000,000 base units = **0.8 of 1.0 tUSDC** (80%) |
-| service risk | must be online to be paid | holds a **signed voucher**, can settle later |
+| service risk | must be online to be paid | holds a **signed voucher**, can settle later (and during the dispute window) |
 
 Measured on Stellar testnet with the code in this repository
-(`evidence/testnet-demo.log`): 200 paid requests, **3 transactions** (open, 1
-batched settlement, close), 1.63 ms p50 / 2.60 ms p95 per request. TUSDC has
-**7 decimals** on-chain (`decimals() = 7`): the deposit was **10,000,000 base
-units = 1.0 tUSDC**, 200 calls at 10,000 base units each (0.001 tUSDC) spent
-**2,000,000 = 0.2 tUSDC**, and the agent got **8,000,000 = 0.8 tUSDC (80%)** back
-when it closed the channel.
-
-> ## Known issues in this live v1 deployment
->
-> The testnet contract `CCKY55V4…6ATJ` below was deployed from commit `ce5cf35`
-> and speaks **protocol v1**. A review on 2026-12-28 found two P0 issues in
-> this v1 code, both fixed on branch **`feat/p0-hardening`** (PR) but **not yet
-> redeployed** (the deployer identity is not on the machine that prepared the
-> branch):
->
-> * **P0-2 stale-voucher unilateral close.** v1's `close` is callable by the
->   payer and accepts a voucher that has already been settled, so after 40 of
->   200 calls were settled the payer could close with voucher #40 and leave the
->   service 400,000 (0.04 tUSDC) instead of 2,000,000 (0.2 tUSDC).
-> * **P0-3 no domain separation.** `channel_id` and the voucher digest contain
->   no version tag, network id or contract address, so the same inputs on
->   another deployment / network yield the same channel id and signatures.
->
-> The v2 branch replaces payer-callable `close` with payee-authorised `close`
-> plus a payer-only `close_start` → 3,600 s dispute window → `refund`, and
-> hashes version tag + network id + contract address into both. **Do not put
-> real funds on the v1 deployment.**
+(`evidence/testnet-demo.log`, re-checked by `make verify`): TUSDC has **7
+decimals** on-chain (`decimals() = 7`), the channel deposit was **10,000,000
+base units = 1.0 tUSDC**, 200 calls at 10,000 base units each (0.001 tUSDC)
+spent **2,000,000 = 0.2 tUSDC**, and the agent got **8,000,000 = 0.8 tUSDC
+(80%)** back when it closed the channel.
 
 ---
 
@@ -65,11 +67,13 @@ when it closed the channel.
               │                              ▲                    │
               │  ① X-Orbit-Voucher: id:cumulative:nonce:signature  │
               ├──────────────────────────────────────────────────▶ │ verify
-              │            (per request, off-chain, ~1 ms)         │ offline
+              │            (per request, off-chain, ~1.6 ms)       │ locally
               │                                                    │
               │                    ② settle(voucher) ──────────────┤ every N
               │                              ▲                     │ requests
-              │  ③ close(final voucher) ─────┘                     │
+              │  ③ close_start(last voucher) ┘                     │
+              │     └─ dispute window (1 h) ─ payee close() ───────┤  ④ instant
+              │        or refund() after the window                │     refund
               └───────────── refund = deposit − spent ─────────────┘
 ```
 
@@ -77,34 +81,47 @@ when it closed the channel.
    the contract, token, payee, price and minimum deposit.
 2. The agent opens **one** channel, locking a budget in the contract.
 3. Every request carries `X-Orbit-Voucher`, a voucher signed by the agent's
-   **session key**: `sha256(channel_id ‖ cumulative_i128_be ‖ nonce_u64_be)`.
-   The service verifies it locally — no network, no fee.
+   **session key** (protocol v2 digest):
+   `sha256("orbit-channel:voucher:v2" ‖ network_id ‖ ScVal(contract address) ‖ channel_id ‖ cumulative_i128_be ‖ nonce_u64_be)`.
+   The service verifies it locally — no network, no fee, no RPC call per request.
 4. The service settles a voucher on-chain in batches (or as often as it likes).
-5. When the agent is done it submits its last voucher and **takes back whatever
-   it did not spend**. If the agent vanishes instead, the service still holds a
-   valid voucher; if the *service* vanishes, the agent recovers the deposit after
+5. When the agent is done it calls **`close_start`** with its last voucher: the
+   voucher is paid out at once and a **dispute window** (3,600 s) opens. A
+   cooperative payee answers with a payee-authorised **`close`** that refunds
+   the remainder immediately; a silent payee costs the agent only the wait —
+   `refund` returns `deposit − spent` after the window. If the payer vanishes
+   instead, the service still holds a valid voucher and settles inside the
+   window. If the service vanishes, the agent recovers the deposit after
    `expires_at`.
 
 ### Why this is safe in both directions
 
-* The payee can never be paid more than the agent signed for — the contract
+* **The payee can never be paid more than the agent signed for** — the contract
   verifies the ed25519 signature itself (`Env::crypto().ed25519_verify`).
-* The agent can never claw back money it already signed for **through
-  `settle`** — a voucher only moves `cumulative` forward, and settlement pays
-  the delta. (v1's `close` is the exception that P0-2 fixes in the v2 branch:
-  without a payee authorisation a payer could close on a stale voucher.)
-* Nobody can replay a voucher: nonces must increase and the cumulative amount
-  must strictly advance, so re-submitting an old voucher is rejected, not paid
-  twice.
-* **Keys (honest boundary).** The voucher signer is a per-channel ed25519
-  *session key*; on-chain it can only authorise vouchers up to the channel's
-  deposit, paid to the channel's fixed payee — it cannot move funds anywhere
-  else. But the demo agent process **also** drives the `stellar` CLI identity
-  `agent` to call `open`/`close`; whoever compromises that process can use that
-  wallet identity for anything that account holds. "A compromised agent loses
-  only the deposit" holds only if the channel lifecycle calls are isolated
-  behind a smart-account signer with a spending policy (roadmap), not for the
-  demo's CLI-identity setup.
+* **The agent can never claw back money it already signed for** —
+  * an instant `close` requires the **payee's authorisation**
+    (`channel.payee.require_auth()`), so a payer cannot call it on its own;
+  * a unilateral `close_start` (payer-only) pays the voucher it presents and
+    opens a 3,600 s dispute window in which the payee can still `settle` a newer
+    voucher or `close` with its latest one; `refund` is refused until the window
+    has elapsed (`DisputeWindowActive`).
+* **Nobody can replay a voucher** — nonces and the cumulative amount must
+  advance, so re-submitting an old voucher is rejected, not paid twice.
+* **Nothing transfers across contracts or networks** — the channel id and every
+  voucher digest mix in a version tag, the network id
+  (`sha256(passphrase)`) and this contract's address, so a signature or channel
+  from another deployment / network fails (`bad_signature`,
+  `unknown_channel`).
+* **What the session key can and cannot do (honest version).** The voucher
+  signer is a per-channel ed25519 *session key*: on-chain it can only authorise
+  vouchers up to the channel's deposit, paid to the channel's fixed payee — it
+  cannot move funds anywhere else. But the demo agent process **also** drives
+  the `stellar` CLI identity `agent` to call `open` / `close_start`; whoever
+  compromises that process can use that wallet identity for whatever that
+  account is funded for. The "a compromised agent loses only the deposit" claim
+  therefore holds only if the channel lifecycle calls are isolated behind a
+  smart-account signer with a spending policy (roadmap item), not for the demo's
+  CLI-identity setup.
 
 Full specification: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 Threat model: [`docs/SECURITY.md`](docs/SECURITY.md).
@@ -130,12 +147,40 @@ state on-chain per voucher). See `docs/PROTOCOL.md` §6 for the comparison.
 
 ---
 
-## Live on testnet (v1 deployment, commit `ce5cf35`)
+## How this relates to x402 and Stellar MPP (honest comparison)
+
+* **HTTP 402 flow, "x402-style" — not wire compatible.** Orbit borrows the 402
+  handshake shape (answer 402 with what to pay, retry with proof of payment).
+  It is **not** compatible with Coinbase's x402 wire format (`X-PAYMENT` /
+  x402 `accepts` scheme) and **not** compatible with Stellar MPP's 402
+  (`@stellar/mpp`, `WWW-Authenticate: Payment …`): Orbit's header is
+  `X-Orbit-Voucher` and the challenge scheme is `orbit-channel`. A service that
+  wants to accept x402 or MPP clients as well has to speak their formats too.
+* **Overlap with Stellar's official channel work.** Stellar already has
+  `stellar-experimental/one-way-channel` (an unaudited unidirectional payment
+  channel contract) and the MPP "channel" session intent built on it. Orbit
+  Channels is not the first payment channel on Stellar; what this repository
+  adds is a small self-contained implementation, a local-verification paywall
+  design, a measured testnet demo and an attack demo.
+
+| | Stellar MPP channel intent (`@stellar/mpp` / `stellar-mpp-sdk`, spec in progress) | Orbit Channels v2 |
+|---|---|---|
+| contract | `stellar-experimental/one-way-channel` (deployed out-of-band) | `contracts/orbit-channel` (deployed out-of-band) |
+| payment proof | cumulative ed25519 commitment, XDR `Commitment` with domain separator `chancmmt` + network id + contract address | cumulative ed25519 voucher, digest = version tag + network id + contract address + channel id + cumulative + nonce |
+| per-request verification | MPP docs: server verifies via contract simulation (`prepare_commitment`); the current SDK caches the commitment key so the signature check is local, but with `checkOnChainState` (default on) still reads channel state on-chain per voucher | pure local ed25519 verify over `(channel_id → ChannelState)` cached for `channel_cache_ttl` (default 5 s; at most one read per channel per TTL, **0 RPC calls per request**) |
+| payer exit | funder `close_start` → `refund_waiting_period` → `refund`; recipient settles/closes meanwhile | `close_start` → 3,600 s dispute window → `refund`; instant `close` requires payee auth |
+| wire format | MPP 402 | custom `X-Orbit-Voucher` header |
+| audited | repo states not audited | **unaudited** (hackathon code) |
+
+---
+
+## Live on testnet (v1 deployment, evidence from `ce5cf35`)
 
 | what | value |
 |---|---|
 | contract | [`CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ`](https://stellar.expert/explorer/testnet/contract/CCKY55V4QWAQWC4HPXQ77VEJGMQRUWCRNV72AGUIULL27ZRIU6J26ATJ) (protocol v1) |
-| wasm | 12,766 bytes, `sha256:2cbc0eab2a8fc3c38b475544a652bcfdbf76a8a4f6ca050d66432e33ef240f41` |
+| wasm (deployed, v1) | 12,766 bytes, `sha256:2cbc0eab2a8fc3c38b475544a652bcfdbf76a8a4f6ca050d66432e33ef240f41` |
+| wasm (this branch, v2, not deployed) | 15,745 bytes, `sha256:07bc98548112f6168e39c049ca18554ceb9d018b048a1a2000ccb127b54bd554` |
 | demo token | `CDYFECGOJ6WSWOMMZN47URHW4TCTIXBRPWFK65IUX5VAVHLETKPGRZVI` (`TUSDC`, **7 decimals**, verified on-chain) |
 | service account | `GDDH42SHMTZZKQ77FQIZ4PRQJU6AZ2NFHKJ2EALOED63RI2UZVX33HQR` |
 | agent account | `GBESR3LGAAAGMP4T3KMTOLLEJILA4WVNIYGZN6Y3TVIGVIXJOFLPTMTU` |
@@ -148,8 +193,7 @@ Evidence from the run in `evidence/testnet-demo.log`, re-checked live by
   tUSDC), refunded `8,000,000` (0.8 tUSDC), `nonce=200`, `status=Closed`
 * **3 transactions**:
   * open — [`c63670ec…0c5301`](https://stellar.expert/explorer/testnet/tx/c63670eccb9199c6fe4a92ad0be335d9e7fb6c0ac0d06502a946bd9f5f0c5301)
-  * one batched settlement of 400,000 base units (0.04 tUSDC, calls 1–40) —
-    [`c336f8ec…a7b617`](https://stellar.expert/explorer/testnet/tx/c336f8ecd93af30d40728b231f97a1030ff4586c73563363d76a2bed90a7b617)
+  * batched settle of 400,000 base units (0.04 tUSDC, calls 1–40) — [`c336f8ec…a7b617`](https://stellar.expert/explorer/testnet/tx/c336f8ecd93af30d40728b231f97a1030ff4586c73563363d76a2bed90a7b617)
   * close — [`be46c36d…b11372`](https://stellar.expert/explorer/testnet/tx/be46c36df31b1a9bfdf765bf77f54388033d9a048812b1b82f27bf786fb11372)
 
 ---
@@ -158,50 +202,73 @@ Evidence from the run in `evidence/testnet-demo.log`, re-checked live by
 
 Requirements: Rust 1.84+ (`wasm32v1-none` target), the
 [`stellar` CLI](https://github.com/stellar/stellar-cli) v30.0.1, Python 3.10+
-and `pynacl`. For `make verify` you only need the `stellar` CLI and Python —
-**no secret keys**.
+and `pynacl`. For `make verify` / `make attack` you only need the `stellar` CLI
+and Python — **no secret keys**.
 
 ```bash
 git clone https://github.com/lsm571551/orbit-channels && cd orbit-channels
 
 # 1. unit tests, no network needed
-cargo test                                   # 16 contract tests (v1 on main)
-cd python && PYTHONPATH=. python3 -m unittest discover -s tests   # 37 client tests
+cargo test                                   # 28 contract tests (v2)
+cd python && PYTHONPATH=. python3 -m unittest discover -s tests   # 58 client tests
 cd ..
 
 # 2. read-only check of the LIVE testnet deployment (no keys, --send=no)
-make verify
+make verify                                  # decimals, channel record, balances, 3 explorer links
 
-# 3. deploy to testnet (creates 4 identities, the contract and a TUSDC token)
-bash scripts/setup_testnet.sh
-bash scripts/demo.sh                         # writes evidence/demo-<timestamp>.log
+# 3. attack demo: local v2 simulation + live read-only state
+make attack                                  # = bash scripts/attack.sh
 ```
 
-`make verify` (`scripts/verify.sh`) reads the live deployment without keys:
-TUSDC name/symbol/decimals (7), the demo channel record (deposit, spent,
-nonce, status), live token balances of payee / agent / contract, and the three
-explorer links (open, settle, close).
+`scripts/attack.sh` prints each attack with its verdict — locally against the
+protocol-v2 contract rules (in-memory model, same rules as `cargo test`):
 
-The demo starts `demo/service.py` (a paid summariser API), runs `demo/agent.py`
-against it, and prints the service's settlement report plus the final on-chain
-channel state.
+```
+[1] Forged signature (attacker key, not the session key)   REJECTED (bad_signature)
+[2] Replay of an accepted voucher                          REJECTED (stale_nonce)
+[3] Voucher above the channel budget                       REJECTED (exceeds_deposit)
+[4] Under-priced increment (price - 1)                     REJECTED (underpaid_voucher)
+[5] Same voucher sent by 8 concurrent requests             1 accepted, 7 REJECTED (stale_nonce)
+[6] Voucher signed for another contract deployment         REJECTED (unknown_channel)
+[6b] Signature over another contract's digest              REJECTED (bad_signature)
+[6c] Voucher signed for another network (public)           REJECTED (bad_signature)
+[7] Stale-voucher unilateral close (P0-2)
+    7a payer calls everyone's close() directly             REJECTED (payee_auth_required)
+    7b close_start() with stale voucher #40                -> Closing, dispute window 3600 s
+    7c refund() during the dispute window                  REJECTED (dispute_window_active)
+    7d service payee close with voucher #200               paid 1,600,000 + refunded 8,000,000
+    -> payee 2,000,000 (0.2 tUSDC), payer refunded 8,000,000 (0.8 tUSDC), contract 0
+```
+
+The second half of `scripts/attack.sh` calls `scripts/verify.sh` against the
+live **v1** deployment and shows the real on-chain channel record, the real
+token balances of payee / agent / contract and the three explorer links. It is
+labelled as v1 on screen because the deployed contract predates the v2 fixes.
+
+Deploy to testnet from scratch (creates 4 identities, the contract and TUSDC):
+
+```bash
+bash scripts/setup_testnet.sh             # writes deployments/testnet.json
+bash scripts/demo.sh                      # 200 calls, budget 1.0 tUSDC -> evidence/demo-<ts>.log
+```
 
 ### Using it in your own code
 
-Service:
+Service (paywall — local verification, one-line wrap of any WSGI app):
 
 ```python
 from orbit_channels import Chain, Paywall, Price
 
 chain = Chain(CONTRACT_ID, network="testnet", source="payee")
-paywall = Paywall(chain=chain, price=Price(token=TOKEN, amount=10_000), payee=PAYEE_ADDRESS)
-app = paywall.wrap(my_wsgi_app)          # any WSGI app is now metered
+paywall = Paywall(chain=chain, price=Price(token=TOKEN, amount=10_000), payee=PAYEE_ADDRESS,
+                  network="testnet", state_path="evidence/sessions.db")
+app = paywall.wrap(my_wsgi_app)          # any WSGI app is now metered; the latest voucher survives restarts
 ```
 
 Agent:
 
 ```python
-from orbit_channels import Chain, ChannelAgent
+from orbit_channels import ChannelAgent
 
 agent = ChannelAgent(
     chain_factory=lambda contract: Chain(contract, network="testnet", source="agent"),
@@ -210,56 +277,64 @@ agent = ChannelAgent(
     payer_address="GBESR…",             # the wallet that funds the channel
 )
 agent.request("http://service/api/summarize", {"text": "…"})   # handles 402 for you
-report = agent.close()                  # settles, then refunds the rest
+report = agent.close()                  # close_start -> payee close (fast) or refund after the window
 print(report.spent, report.refunded)    # 2_000_000, 8_000_000
 ```
 
 Any HTTP client works — the protocol is one request header. See
-`docs/PROTOCOL.md` for the wire format if you want to implement it in another
-language.
+`docs/PROTOCOL.md` for the wire format and the exact digest layout if you want
+to implement it in another language.
 
 ---
 
 ## Layout
 
 ```
-contracts/orbit-channel/   Soroban contract (Rust) + 16 tests
-python/orbit_channels/     client SDK: vouchers, paywall, agent, chain wrapper
-python/tests/              37 unit + end-to-end tests (in-memory contract fake)
+contracts/orbit-channel/   Soroban contract (Rust) + 28 tests (protocol v2)
+python/orbit_channels/     client SDK: vouchers, paywall, agent, SQLite session store, chain wrapper
+python/tests/              58 unit + end-to-end tests (in-memory contract model)
 demo/                      paid summariser service + budget-bounded agent
-scripts/verify.sh          make verify — read-only check of the live deployment (no keys)
+scripts/verify.sh          make verify — read-only check of the live testnet deployment (no keys)
+scripts/attack.sh          make attack — attack demo (local v2 simulation + live read-only state)
 scripts/setup_testnet.sh   identities, contract, TUSDC, trustlines, mint
 scripts/demo.sh            one-command live demo
 docs/                      protocol, architecture, security model
 evidence/                  real testnet run output and transaction ids
 ```
 
-## What is in the 2026 mix
+## Hackathon scope (Stellar Hacks: Full Orbit, deadline 2026-12-30 05:00 KST)
 
-* **Agent payments.** HTTP 402 + signed cumulative vouchers: a service answers
-  "pay to continue" and the agent pays per request off-chain from one budget.
-* **Smart-account delegation.** The per-channel *session key* is the same idea as
-  a delegated signer with a hard, on-chain spending limit — the deposit.
-* **Stablecoin rails.** Channels are denominated in any Stellar Asset Contract,
-  so USDC/EURC payroll for machines works the same as the TUSDC demo.
-* **No new trust.** No custodian, no relayer, no oracle: the contract, the agent
-  key and arithmetic.
+Built during the hackathon:
+
+* **Before this branch (v1, commit `ce5cf35`, 2026-12-15 evidence run):** the
+  OrbitChannel contract, the Python SDK (vouchers, paywall, agent), the
+  summariser demo, the testnet deployment `CCKY55V4…` and the test suites.
+* **This branch `feat/p0-hardening` (2026-12-28):** P0-2 stale-voucher close fix
+  (`close_start` / dispute window / payee-authorised `close` / `refund`),
+  P0-3 domain-separated channel id and voucher digest, SQLite voucher
+  persistence, stricter paywall checks (first voucher, concurrency), a
+  little-endian strkey checksum fix in `keys.py`, `scripts/verify.sh`,
+  `scripts/attack.sh`, the unit corrections in these docs and the new tests.
+* **Not done / left for the next session:** redeploying the v2 wasm to testnet
+  (needs the deployer identity), the 90-second demo video, and the final
+  DoraHacks submission.
+* AI-assisted work; the contract is **unaudited** (see `docs/SECURITY.md`).
 
 ## Roadmap
 
-* **`feat/p0-hardening` (PR):** protocol v2 — payee-authorised `close`,
-  `close_start` → dispute window → `refund`, domain-separated ids/digests,
-  SQLite voucher persistence, `make attack`, then a testnet redeploy;
+* redeploy the v2 contract to testnet and refresh `deployments/testnet.json` +
+  evidence;
+* isolate `open` / `close_start` behind a smart-account signer with a spending
+  policy (`soroban-auth`), so a compromised agent process cannot use the funding
+  wallet;
 * multi-service channels (one deposit, many payees, one withdrawal) — a channel
   per `(contract, payee, token)` is already possible; batching them per agent is
   the next step;
-* an `soroban-auth`-based variant so a smart account can authorise a session key
-  with `require_auth_for_args` instead of an ed25519 check (and isolate the
-  agent's channel calls from its funding wallet);
 * a receipts indexer (the contract already emits `orbit/opened`, `orbit/settled`,
-  `orbit/topped_up`, `orbit/closed` events) so a dashboard can show spend per
-  agent without touching the RPC per request;
-* a TypeScript agent client and an MCP tool wrapper.
+  `orbit/close_started`, `orbit/topped_up`, `orbit/closed` events) so a
+  dashboard can show spend per agent without touching the RPC per request;
+* an external security review, property tests, a TypeScript agent client and an
+  MCP tool wrapper.
 
 ## License
 
