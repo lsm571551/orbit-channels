@@ -342,9 +342,10 @@ Built during the hackathon:
   spent, 0.8 tUSDC refunded, p50 0.87 ms / p95 1.14 ms, 5 tx, 87 tests).
 * **Testnet cleanup (2026-12-29):** the two channels left in `Closing` by the
   earlier race tests were refunded after their 3,600 s dispute windows
-  (`refund()` returned 9.8 tUSDC and 0.8 tUSDC to the agent; tx
-  `1ca92698…23967d` and `765bbf59…5df2eeba`). After that `make verify` shows
-  zero contract balance and still passes.
+  (`refund()` returned 9,800,000 base units = 0.98 tUSDC and 800,000 base units
+  = 0.08 tUSDC to the agent; tx `1ca92698…23967d` and `765bbf59…5df2eeba`).
+  Both channels are now `status=Refunded` (2); `make verify` shows zero
+  contract balance and still passes.
 * AI-assisted work; the contract is **unaudited** (see `docs/SECURITY.md`).
 
 ## Roadmap
