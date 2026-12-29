@@ -31,7 +31,7 @@ batches.
 >   P0-2/P0-3 — do not use it**. Do not move real money to any version before
 >   the external review listed under *Audit status* in
 >   [`docs/SECURITY.md`](docs/SECURITY.md).
-> * **Demo video (93 s, English, 720p):** [https://youtu.be/jfdnljFeHvU](https://youtu.be/jfdnljFeHvU) —
+> * **Demo video (93 s, English, 720p):** [https://youtu.be/28MIei6no7U](https://youtu.be/28MIei6no7U) —
 >   real `verify.sh` / `attack.sh` / test output, contract code and architecture.
 
 | | naive per-request payment (x402-style: one transaction per request — *design comparison, not a measured run*) | Orbit Channels (measured, v2 testnet demo) |
@@ -336,7 +336,7 @@ Built during the hackathon:
   strand the refund — the service now answers with its cooperative `close`
   (regression test added; Python suite 58 → 59 tests).
 * **Final submission (2026-12-29):** the 93-second English demo video
-  ([https://youtu.be/jfdnljFeHvU](https://youtu.be/jfdnljFeHvU)) was published on
+  ([https://youtu.be/28MIei6no7U](https://youtu.be/28MIei6no7U)) was published on
   YouTube and DoraHacks Build #56019 was updated with the protocol v2 contract,
   the video link and the corrected measured numbers (200 calls, 1.0 → 0.2 tUSDC
   spent, 0.8 tUSDC refunded, p50 0.87 ms / p95 1.14 ms, 5 tx, 87 tests).
