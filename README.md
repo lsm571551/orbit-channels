@@ -31,6 +31,8 @@ batches.
 >   P0-2/P0-3 — do not use it**. Do not move real money to any version before
 >   the external review listed under *Audit status* in
 >   [`docs/SECURITY.md`](docs/SECURITY.md).
+> * **Demo video (93 s, English, 720p):** [https://youtu.be/jfdnljFeHvU](https://youtu.be/jfdnljFeHvU) —
+>   real `verify.sh` / `attack.sh` / test output, contract code and architecture.
 
 | | naive per-request payment (x402-style: one transaction per request — *design comparison, not a measured run*) | Orbit Channels (measured, v2 testnet demo) |
 |---|---|---|
@@ -333,8 +335,16 @@ Built during the hackathon:
   race with the payer's `close_start` used to mark the session closed and
   strand the refund — the service now answers with its cooperative `close`
   (regression test added; Python suite 58 → 59 tests).
-* **Not done / left for the next session:** the 90-second demo video and the
-  final DoraHacks submission.
+* **Final submission (2026-12-29):** the 93-second English demo video
+  ([https://youtu.be/jfdnljFeHvU](https://youtu.be/jfdnljFeHvU)) was published on
+  YouTube and DoraHacks Build #56019 was updated with the protocol v2 contract,
+  the video link and the corrected measured numbers (200 calls, 1.0 → 0.2 tUSDC
+  spent, 0.8 tUSDC refunded, p50 0.87 ms / p95 1.14 ms, 5 tx, 87 tests).
+* **Testnet cleanup (2026-12-29):** the two channels left in `Closing` by the
+  earlier race tests were refunded after their 3,600 s dispute windows
+  (`refund()` returned 9.8 tUSDC and 0.8 tUSDC to the agent; tx
+  `1ca92698…23967d` and `765bbf59…5df2eeba`). After that `make verify` shows
+  zero contract balance and still passes.
 * AI-assisted work; the contract is **unaudited** (see `docs/SECURITY.md`).
 
 ## Roadmap
